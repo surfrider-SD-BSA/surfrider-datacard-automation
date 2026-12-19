@@ -428,7 +428,7 @@ def main() -> int:
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
-    dev = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    dev = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 
     x, y, sources, cells = load_chapter()
     events = sorted(set(sources))

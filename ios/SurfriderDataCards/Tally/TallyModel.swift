@@ -154,11 +154,12 @@ final class TallyModel: ObservableObject {
 
     func markSeen(_ key: CellKey) { seen.insert(key) }
 
-    /// What was written beside an "Other (write-in)" box, where somebody typed
-    /// it in. The card asks volunteers to write the item; the template has no
-    /// column for it, so these go to a list of their own on the provenance
-    /// sheet (Eric, South Ponto: "how to handle the write in fields ...
-    /// provide a list?").
+    /// What was written beside an "Other (write-in)" box: read by the phone
+    /// (`Engine.readWriteIns`) or typed in by whoever checked it. The card asks
+    /// volunteers to write the item; the template has no column for it, so these
+    /// go thing by thing to a Write-ins sheet of their own (Eric, South Ponto:
+    /// "how to handle the write in fields ... provide a list?"; a volunteer
+    /// asked again in December for the things and how many of each).
     @Published private(set) var writeIns: [CellKey: String] = [:]
 
     func setWriteIn(_ name: String, for key: CellKey) {
@@ -331,6 +332,11 @@ final class TallyModel: ObservableObject {
             }
 
             seedPrefills()
+            // What the phone read beside "Other (write-in)": shown on the checking screen, changeable there.
+            for (key, text) in result.writeIns ?? [:] {
+                let parts = key.split(separator: ":").compactMap { Int($0) }
+                if parts.count == 2 { writeIns[CellKey(card: parts[0], row: parts[1])] = text }
+            }
             applyPendingRestoreIfItMatches()
         } catch {
             readingError = error.localizedDescription

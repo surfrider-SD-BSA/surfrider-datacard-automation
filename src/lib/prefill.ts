@@ -653,9 +653,16 @@ export function autoAcceptedInScan(
   second: (number | null | undefined)[] = [],
   rows: (number | null | undefined)[] = [],
   others: ((number | null)[] | null | undefined)[] = [],
+  /**
+   * Experiment: show every box whose expected error is at least this, however
+   * many that is, instead of a fixed `SHOW_SHARE` of the scan.
+   */
+  riskLimit?: number,
+  /** Experiment: a share other than `SHOW_SHARE`. */
+  share: number = SHOW_SHARE,
 ): boolean[] {
   const empty = (r: Reading | null | undefined) => r == null || r.source === "placeholder";
-  const show = Math.ceil(readings.length * SHOW_SHARE);
+  const show = Math.ceil(readings.length * share);
   const against = (r: Reading, o: (number | null)[] | null | undefined) =>
     (o ?? []).filter((v) => v != null && v !== r.value).length;
   const flagged = (r: Reading, s: number | null | undefined, d: number) =>
@@ -669,6 +676,9 @@ export function autoAcceptedInScan(
   const ranked = readings
     .map((r, i) => ({ i, c: empty(r) ? -Infinity : -score(r!, second[i], others[i], rows[i]) }))
     .sort((a, b) => a.c - b.c || a.i - b.i);
+  if (riskLimit !== undefined) {
+    return readings.map((r, i) => !empty(r) && score(r!, second[i], others[i], rows[i]) < riskLimit);
+  }
   const accepted = readings.map((r) => !empty(r));
   let shown = readings.filter(empty).length;
   for (const { i } of ranked) {
