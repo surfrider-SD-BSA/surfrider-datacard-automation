@@ -415,10 +415,12 @@ describe("fillTemplate against the real template", () => {
         writeIns: [{ cardNumber: 2, row: 82, name: "golf ball", value: 3 }],
       }),
     );
-    const prov = text(withNames["xl/worksheets/sheet2.xml"]);
-    expect(prov).toContain("Write-ins");
-    expect(prov).toContain("golf ball");
-    expect(prov).toContain("Glass");
+    const sheet = text(withNames["xl/worksheets/sheet4.xml"]);
+    expect(sheet).toContain("Write-ins");
+    expect(sheet).toContain("golf ball");
+    expect(sheet).toContain("Glass");
+    expect(sheet).toContain("All cards together");
+    expect(text(withNames["xl/workbook.xml"])).toContain('name="Write-ins"');
     // The chapter's sheet is untouched by it.
     expect(text(withNames["xl/worksheets/sheet1.xml"])).not.toContain("golf ball");
   });

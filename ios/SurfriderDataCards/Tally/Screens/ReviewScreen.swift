@@ -179,7 +179,7 @@ struct ReviewScreen: View {
                     Button("Save") { model.setWriteIn(writeInDraft, for: flat.key) }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Goes in the write-ins list on the Provenance sheet. The number still goes in the template's Other row.")
+                    Text("Read from the card by the phone where it could; fix the spelling if it is off. Goes on the Write-ins sheet, thing by thing (\"tape 2, string 1\"). The number still goes in the template's Other row.")
                 }
             }
         }
