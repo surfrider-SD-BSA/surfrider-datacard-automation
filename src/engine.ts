@@ -59,6 +59,7 @@ import {
   type PairingProblem,
 } from "./lib/register";
 import { fillTemplate, suggestFilename } from "./lib/xlsx";
+import { cleanWriteIn, writeInItems } from "./lib/writeins";
 import type { ExtractedCard as ExportCard, TrainingBox } from "./lib/xlsx";
 
 // ---------------------------------------------------------------------------
@@ -558,6 +559,39 @@ function tallyStripBoxes() {
 }
 
 /**
+ * Every "Other (write-in)" row's picture (lib/writeins.ts), for the phone's
+ * text reader to read what the volunteer wrote there. Only rows with a number
+ * or marks in them: an empty Other row has nothing to name.
+ */
+function writeInAreas() {
+  return state.cards.flatMap((card) =>
+    card.cells
+      .filter((cell) => cell.writeIn && cell.hasValue)
+      .map((cell) => {
+        const w = cell.writeIn!;
+        return {
+          cardNumber: card.cardNumber,
+          row: cell.row,
+          png: cropToCanvas(w, 0, 0, w.width, w.height, 1).toDataURL("image/png").replace(/^data:image\/png;base64,/, ""),
+        };
+      }),
+  );
+}
+
+/**
+ * The lines the phone's text reader found in each write-in picture, as
+ * [card, row, [line, ...]], cleaned of the card's printing: [card, row, text]
+ * for the rows where something was written.
+ */
+function writeInTexts(params: { reads: [number, number, string[]][] }) {
+  return {
+    writeIns: params.reads
+      .map(([card, row, lines]) => [card, row, cleanWriteIn(lines)] as [number, number, string])
+      .filter(([, , text]) => text.length > 0),
+  };
+}
+
+/**
  * Take the phone's readings, as [card, row, value], and the open readers' text
  * as [card, row, [text | null, ...]], and say again which cells are taken as read.
  */
@@ -627,9 +661,9 @@ interface ExportParams {
    */
   seen?: [number, number][];
   /**
-   * What was written beside "Other (write-in)", as [card, row, name], where
-   * somebody typed it in. Listed on the provenance sheet; the template has no
-   * column for it.
+   * What was written beside "Other (write-in)", as [card, row, text]: read by
+   * the phone (writeInTexts) or typed in by whoever checked it. Listed thing by
+   * thing on the Write-ins sheet; the template has no column for it.
    */
   writeIns?: [number, number, string][];
 }
@@ -710,12 +744,11 @@ async function exportWorkbook(params: ExportParams) {
     sourcePdfName: state.fileName,
     event: params.event,
     cards,
-    writeIns: (params.writeIns ?? []).map(([cardNumber, row, name]) => ({
-      cardNumber,
-      row,
-      name,
-      value: valueOf.get(`${cardNumber}:${row}`) ?? null,
-    })),
+    // One line per thing written ("string, sandpaper" is two), with how many where the card says.
+    writeIns: (params.writeIns ?? []).flatMap(([cardNumber, row, text]) => {
+      const box = valueOf.get(`${cardNumber}:${row}`) ?? null;
+      return writeInItems(text, box).map(({ name, count }) => ({ cardNumber, row, name, value: count, written: text, box }));
+    }),
     training: trainingBoxes(
       params.values,
       untouched,
@@ -758,6 +791,8 @@ const METHODS: Record<string, (params: any) => unknown | Promise<unknown>> = {
   crop,
   secondOpinionBoxes,
   tallyStripBoxes,
+  writeInAreas,
+  writeInTexts,
   secondOpinions,
   export: exportWorkbook,
   reset,

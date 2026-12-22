@@ -124,6 +124,25 @@ struct ScanResult: Decodable {
     let minBannerOverlap: Double
     let problems: [ScanProblem]
     var cards: [ScanCard]
+    /// What volunteers wrote beside "Other (write-in)", keyed "card:row", as
+    /// the phone read it (`readWriteIns`). Not from the engine's process call.
+    var writeIns: [String: String]?
+}
+
+/// [card, row, text] for each write-in row something was read in (`writeInTexts` in src/engine.ts).
+struct WriteInTexts: Decodable {
+    struct Entry: Decodable {
+        let card: Int
+        let row: Int
+        let text: String
+        init(from decoder: Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            card = try c.decode(Int.self)
+            row = try c.decode(Int.self)
+            text = try c.decode(String.self)
+        }
+    }
+    let writeIns: [Entry]
 }
 
 /// A tally-only box's strip of strokes (`tallyStripBoxes` in src/engine.ts).
@@ -293,7 +312,71 @@ final class Engine: NSObject, ObservableObject {
             "fileSize": size,
         ] as [String: Any])
         await secondOpinion(on: &result)
+        await readWriteIns(on: &result)
         return result
+    }
+
+    /// Read what volunteers wrote beside "Other (write-in)" with Apple's text
+    /// reader, on the phone. Its words are a guess at handwriting, so they are
+    /// shown on the checking screen and can be changed there; anything going
+    /// wrong here leaves the write-ins empty, as before.
+    private func readWriteIns(on result: inout ScanResult) async {
+        let areas: [TallyBox] = (try? await call("writeInAreas", params: [String: String]())) ?? []
+        guard !areas.isEmpty else { return }
+        progress = EngineProgress(stage: "writeins", fraction: 0)
+        let lines = await Task.detached(priority: .userInitiated) {
+            stride(from: 0, to: areas.count, by: Self.writeInTiles).flatMap { start in
+                Self.writeInLines(Array(areas[start..<min(start + Self.writeInTiles, areas.count)]))
+            }
+        }.value
+        let reads: [[Any]] = zip(areas, lines).map { [$0.cardNumber, $0.row, $1] }
+        guard let texts: WriteInTexts = try? await call("writeInTexts", params: ["reads": reads]) else { return }
+        result.writeIns = Dictionary(texts.writeIns.map { ("\($0.card):\($0.row)", $0.text) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    nonisolated private static let writeInTiles = 10
+
+    /// The lines Apple's text reader finds in each write-in picture, top to
+    /// bottom. The pictures are stacked on white and read as one, which is many
+    /// times faster than one at a time (as with `appleReadings`); a line belongs
+    /// to the picture its middle falls in. Language correction is on: these are
+    /// words ("rubber band"), not digits.
+    nonisolated private static func writeInLines(_ areas: [TallyBox]) -> [[String]] {
+        let images = areas.map { Data(base64Encoded: $0.png).flatMap { UIImage(data: $0)?.cgImage } }
+        let gap = tileGap
+        let width = (images.compactMap { $0?.width }.max() ?? 0) + 2 * gap
+        let height = images.reduce(gap) { $0 + ($1?.height ?? 0) + gap }
+        guard width > 2 * gap,
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { return areas.map { _ in [] } }
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        var rects: [CGRect?] = []
+        var top = gap
+        for image in images {
+            guard let image else { rects.append(nil); continue }
+            let rect = CGRect(x: gap, y: height - top - image.height, width: image.width, height: image.height)
+            ctx.draw(image, in: rect)
+            rects.append(rect)
+            top += image.height + gap
+        }
+        guard let mosaic = ctx.makeImage() else { return areas.map { _ in [] } }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = ["en-US"]
+        try? VNImageRequestHandler(cgImage: mosaic).perform([request])
+
+        var found: [[(y: Double, x: Double, text: String)]] = areas.map { _ in [] }
+        for observation in request.results ?? [] {
+            guard let text = observation.topCandidates(1).first?.string else { continue }
+            let b = observation.boundingBox
+            let middle = CGPoint(x: b.midX * Double(width), y: b.midY * Double(height))
+            guard let k = rects.firstIndex(where: { $0?.contains(middle) == true }) else { continue }
+            found[k].append((-middle.y, middle.x, text))
+        }
+        return found.map { $0.sorted { abs($0.y - $1.y) > 8 ? $0.y < $1.y : $0.x < $1.x }.map(\.text) }
     }
 
     /// Have Apple's text reader look again at every box read as written digits,

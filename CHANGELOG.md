@@ -9,6 +9,15 @@ count as breaking.
 
 ## [Unreleased]
 
+### Added
+
+- **The things volunteers write beside "Other (write-in)" reach the spreadsheet.** The iPhone app
+  reads the words with Apple's text reader, on the phone, shows them on the checking screen where
+  they can be corrected, and lists them on a new Write-ins sheet: each thing, how many, and the
+  same things added up over all the cards. Handwriting is hard to spell, so some words are off
+  until somebody fixes them. This list was at the foot of the Provenance sheet before, and only
+  held what somebody typed in. The numbers in the chapter's template do not change.
+
 ### Changed
 
 - **The apps show only the least-sure 20% of boxes.** Every box is ranked by how sure the

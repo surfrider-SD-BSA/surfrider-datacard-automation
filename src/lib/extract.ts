@@ -16,6 +16,7 @@ import { countBoxTally, countTally, salvageCount, TWO_UPRIGHTS } from "./tally";
 import type { CardPages, PageForPairing } from "./register";
 import { RECONCILE_DEFAULTS } from "./reading";
 import { itemForRow, type CardSide } from "./taxonomy";
+import { WRITE_IN_ROWS, writeInRegion } from "./writeins";
 
 /**
  * Ink coverage below which a cell is not looked at any harder.
@@ -109,6 +110,12 @@ export interface ExtractedCell {
    * 26MB, and the pages are freed as soon as they are cropped.
    */
   image: GrayImage;
+  /**
+   * On an "Other (write-in)" row only: the row from the column's edge to the
+   * TOTAL box and the room below it, where the volunteer wrote what the things
+   * were (lib/writeins.ts). Read by the phone's text reader.
+   */
+  writeIn?: GrayImage;
   pageNumber: number;
 }
 
@@ -724,6 +731,7 @@ export function cellsForSide(
         region,
       ),
       image: cropGray(image, region),
+      ...(WRITE_IN_ROWS.has(cell.row) ? { writeIn: cropGray(image, writeInRegion(cell.total, cell.tally, image)) } : {}),
       pageNumber,
     });
   }

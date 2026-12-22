@@ -82,7 +82,7 @@ export interface ExportInput {
   generatedAt?: Date;
   /** Boxes a person checked, with their pictures: the hidden Training sheet. */
   training?: TrainingBox[];
-  /** What was written beside "Other (write-in)" rows: a list on the provenance sheet. */
+  /** What was written beside "Other (write-in)" rows, thing by thing: the Write-ins sheet. */
   writeIns?: WriteIn[];
 }
 
@@ -96,8 +96,12 @@ export interface WriteIn {
   cardNumber: number;
   row: number;
   name: string;
-  /** The count in that box, if there is one. */
+  /** How many of this thing: the number or marks beside it, or the box's number when it is the only thing. */
   value: number | null;
+  /** The whole write-in it came from, as read or typed ("string, sandpaper 2"). */
+  written?: string;
+  /** The TOTAL box's number for that row. */
+  box?: number | null;
 }
 
 /**
@@ -332,23 +336,6 @@ function provenanceSheetXml(input: ExportInput): string {
     }
   }
 
-  const writeIns = [...(input.writeIns ?? [])].sort((a, b) => a.cardNumber - b.cardNumber || a.row - b.row);
-  if (writeIns.length > 0) {
-    textRow([]);
-    textRow(["Write-ins", "what was written beside \"Other (write-in)\", as typed in when checking"]);
-    textRow(["Card", "Column", "Section", "Item row", "Count", "Written in"]);
-    for (const w of writeIns) {
-      textRow([
-        String(w.cardNumber),
-        columnName(FIRST_DATA_COLUMN + w.cardNumber - 1),
-        itemForRow(w.row)?.section ?? "?",
-        String(w.row),
-        w.value === null ? "" : String(w.value),
-        w.name,
-      ]);
-    }
-  }
-
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
@@ -382,12 +369,65 @@ function trainingSheetXml(boxes: TrainingBox[]): string {
   );
 }
 
-/** Register the provenance worksheet, and the hidden training one, in the workbook. */
+/**
+ * What volunteers wrote beside "Other (write-in)", thing by thing with how many,
+ * then the same things added up over all the cards. A volunteer asked for it:
+ * the chapter's sheet has one Other count per section and no names.
+ */
+function writeInsSheetXml(writeIns: WriteIn[]): string {
+  const rows: string[] = [];
+  let r = 1;
+  const put = (cells: (string | number | null)[]) => {
+    const tds = cells
+      .map((c, i) =>
+        c === null || c === ""
+          ? ""
+          : typeof c === "number"
+            ? `<c r="${columnName(i + 1)}${r}"><v>${c}</v></c>`
+            : `<c r="${columnName(i + 1)}${r}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(c)}</t></is></c>`,
+      )
+      .join("");
+    rows.push(`<row r="${r}">${tds}</row>`);
+    r += 1;
+  };
+  const sorted = [...writeIns].sort((a, b) => a.cardNumber - b.cardNumber || a.row - b.row);
+  put(["Write-ins", "What volunteers wrote beside \"Other (write-in)\" and how many. Read from the handwriting by the phone, or typed in when checking: the spelling may be off."]);
+  put([]);
+  put(["Card", "Section", "Thing", "How many", "Written on the card", "Box total"]);
+  for (const w of sorted) {
+    put([w.cardNumber, itemForRow(w.row)?.section ?? "?", w.name, w.value, w.written ?? w.name, w.box ?? null]);
+  }
+  put([]);
+  put(["All cards together"]);
+  put(["Thing", "How many", "Cards"]);
+  const total = new Map<string, { name: string; count: number; cards: Set<number> }>();
+  for (const w of sorted) {
+    const key = w.name.toLowerCase();
+    const t = total.get(key) ?? { name: w.name, count: 0, cards: new Set<number>() };
+    t.count += w.value ?? 0;
+    t.cards.add(w.cardNumber);
+    total.set(key, t);
+  }
+  for (const t of [...total.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))) {
+    put([t.name, t.count, t.cards.size]);
+  }
+  return (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    `<sheetData>${rows.join("")}</sheetData>` +
+    "</worksheet>"
+  );
+}
+
+/** Register the provenance worksheet, the write-ins one and the hidden training one, in the workbook. */
 function addProvenanceSheet(
   parts: Map<string, string>,
   input: ExportInput,
 ): void {
   addSheet(parts, PROVENANCE_PATH, "Provenance", "visible", provenanceSheetXml(input));
+  if (input.writeIns?.length) {
+    addSheet(parts, "xl/worksheets/sheet4.xml", "Write-ins", "visible", writeInsSheetXml(input.writeIns));
+  }
   // Hidden: it is for the reader's next training run, not for the chapter.
   if (input.training?.length) {
     addSheet(parts, "xl/worksheets/sheet3.xml", "Training", "hidden", trainingSheetXml(input.training));
