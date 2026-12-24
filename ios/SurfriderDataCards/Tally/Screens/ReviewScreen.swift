@@ -155,7 +155,7 @@ struct ReviewScreen: View {
 
                 // Which reader spoke, if one did. The reviewer is entitled to
                 // know which claim they are being asked to check.
-                if let prefill = model.untouched[flat.key] {
+                if !model.typing, let prefill = model.untouched[flat.key] {
                     Tag(text: prefill.tag)
                 }
             }
@@ -386,7 +386,7 @@ struct ReviewScreen: View {
                 model.commit(Int(model.entry))
             } label: {
                 HStack(spacing: 8) {
-                    Text(model.index + 1 >= model.cells.count ? "Done" : "Next")
+                    Text(model.nextToCheck == nil ? "Done" : "Next")
                     Image(systemName: Nocturne.Icon.next)
                 }
             }

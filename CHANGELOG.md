@@ -20,6 +20,11 @@ count as breaking.
 
 ### Changed
 
+- **The iPhone app makes people check the doubtful boxes.** The spreadsheet cannot be made until
+  every box on the review list has been checked: a number typed, "Nothing there", or Next on the
+  number already in it. Until then the cards screen's button reads "Check the N boxes left" and
+  goes to the first of them. Before, the list could be skipped altogether.
+
 - **The apps show only the least-sure 20% of boxes.** Every box is ranked by how sure the
   reader is, and only the least confident fifth of a scan goes on the review list, plus any box
   with nothing read; the rest are taken as read. Before, everything under a fixed 0.45 was shown,

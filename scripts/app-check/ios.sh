@@ -12,8 +12,8 @@
 # Writes out/app-check/ios-<scan>/log.txt and a screenshot of each box, and
 # prints the log. A box that is not on the review list is logged as NOT ON THE
 # LIST -- taken as read, or never offered -- which is an answer, not a failure.
-# Exits non-zero when the UI test itself fails. With EXPORT=1 it then makes the
-# spreadsheet and copies it into the same directory. WORKFLOW=1, then WORKFLOW=2
+# Exits non-zero when the UI test itself fails. With EXPORT=1 it then checks every
+# box as it stands, makes the spreadsheet and copies it into the same directory. WORKFLOW=1, then WORKFLOW=2
 # on the same scan, walk what a volunteer does besides reading instead: leave the
 # app mid-read, correct three boxes, quit, share the PDF again and pick the draft
 # up (testWorkflow and testWorkflowResume in HarnessUITests.swift).
@@ -74,8 +74,15 @@ export DEVELOPER_DIR
 name="App Check"
 device_type="${DEVICE_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-17}"
 runtime="${RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-27-0}"
+# PACKAGES=dir: Swift packages already fetched (a kept SourcePackages directory),
+# used as they are. The ONNX package's repository is gone from GitHub (18 December
+# 2026), so a fresh checkout cannot fetch it.
+packages=()
+if [ -n "${PACKAGES:-}" ]; then
+  packages=(-clonedSourcePackagesDirPath "$PACKAGES" -disableAutomaticPackageResolution -skipPackageUpdates)
+fi
 # From the project's settings: the real ID is not in the repository.
-bundle="$(xcodebuild -project ios/SurfriderDataCards.xcodeproj -showBuildSettings 2>/dev/null \
+bundle="$(xcodebuild ${packages[@]+"${packages[@]}"} -project ios/SurfriderDataCards.xcodeproj -showBuildSettings 2>/dev/null \
   | awk '$1 == "APP_BUNDLE_ID" { print $3; exit }')"
 
 # Matched on the device type as well as the name, so DEVICE_TYPE is honoured
@@ -103,6 +110,7 @@ dd=ios/build-uitest/dd
 # Signed ad hoc, so that the App Group drawer exists on the simulator.
 xcodebuild build-for-testing -project ios/build-uitest/Harness.xcodeproj -scheme Harness \
   -destination "id=$udid" -derivedDataPath "$dd" \
+  ${packages[@]+"${packages[@]}"} \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= -quiet
 
 boot
@@ -122,6 +130,7 @@ touch "$out/.started"
 status=0
 TEST_RUNNER_OUT="$out" TEST_RUNNER_TARGETS="$targets" TEST_RUNNER_EXPORT="${EXPORT:-0}" TEST_RUNNER_WORKFLOW="${WORKFLOW:-0}" TEST_RUNNER_DRIVE="${DRIVE:-0}" \
   xcodebuild test-without-building -project ios/build-uitest/Harness.xcodeproj -scheme Harness \
+  ${packages[@]+"${packages[@]}"} \
   -destination "id=$udid" -derivedDataPath "$dd" > "$out/xcodebuild.log" 2>&1 || status=$?
 
 # EXPORT=1: the spreadsheet the app made, from its temporary directory.

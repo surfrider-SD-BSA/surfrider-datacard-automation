@@ -42,6 +42,47 @@ final class HarnessUITests: XCTestCase {
         try? log.write(to: out.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
     }
 
+    /// The cards list's pinned button: "Check the N boxes left" while there are
+    /// any, "Make the spreadsheet" once there are none.
+    private func leftButton(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Check the ' AND label ENDSWITH ' left'")).firstMatch
+    }
+
+    private func onCards(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let until = Date().addingTimeInterval(timeout)
+        repeat {
+            if leftButton(app).exists || app.buttons["Make the spreadsheet"].exists { return true }
+            usleep(300_000)
+        } while Date() < until
+        return false
+    }
+
+    /// The spreadsheet waits for the check list: no way to it while a box is
+    /// left, and Next on each box as it stands is what opens it.
+    private func checkEverything(_ app: XCUIApplication) {
+        let left = leftButton(app)
+        guard left.exists else { return }
+        note("before checking: \(left.label)")
+        shot("must-check")
+        XCTAssertFalse(app.buttons["Make the spreadsheet"].exists, "a spreadsheet was offered with boxes left to check")
+        XCTAssertFalse(app.buttons["Finish"].exists, "Finish was offered with boxes left to check")
+        let count = left.label.split(separator: " ").compactMap { Int($0) }.first ?? 0
+        left.tap()
+        var tapped = 0
+        while !onCards(app, timeout: 0.1), tapped <= count {
+            let next = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Next' OR label BEGINSWITH 'Done'")).firstMatch
+            XCTAssertTrue(next.waitForExistence(timeout: 10), "no Next: \(texts(app))")
+            next.tap()
+            tapped += 1
+            usleep(400_000)
+        }
+        note("checked \(tapped) of \(count)")
+        XCTAssertEqual(tapped, count, "the boxes left and the boxes checked differ")
+        XCTAssertTrue(app.buttons["Make the spreadsheet"].waitForExistence(timeout: 10), "still not finished: \(texts(app))")
+        XCTAssertFalse(left.exists)
+        shot("all-checked")
+    }
+
     private func shot(_ name: String) {
         let png = XCUIScreen.main.screenshot().pngRepresentation
         let file = name.replacingOccurrences(of: "/", with: "-")
@@ -146,13 +187,13 @@ final class HarnessUITests: XCTestCase {
             note("review first: \(texts(app))")
             all.tap()
         }
-        XCTAssertTrue(app.buttons["Make the spreadsheet"].waitForExistence(timeout: 30))
+        XCTAssertTrue(onCards(app, timeout: 30))
         note("cards header: \(texts(app).prefix(4))")
 
         for t in targets {
             let tag = "C\(t.card)"
             guard let row = find(app, tag: tag, item: t.item, section: t.section) else {
-                XCTAssertTrue(app.buttons["Make the spreadsheet"].exists, "lost the All cards list looking for \(tag) \(t.item)")
+                XCTAssertTrue(onCards(app, timeout: 1), "lost the All cards list looking for \(tag) \(t.item)")
                 note("NOT ON THE LIST \(tag) \(t.item) (\(t.section)): taken as read, or never offered")
                 shot("missing-\(tag)-\(t.item.prefix(20))")
                 scrollToTop(app)
@@ -191,13 +232,14 @@ final class HarnessUITests: XCTestCase {
             note("review \(tag) \(t.item): \(texts(app))")
             shot("review-\(tag)-\(t.item.prefix(20))")
             back.tap()
-            XCTAssertTrue(app.buttons["Make the spreadsheet"].waitForExistence(timeout: 10))
+            XCTAssertTrue(onCards(app, timeout: 10))
             scrollToTop(app)
         }
 
-        // EXPORT: make the spreadsheet as the list stands. ios.sh copies the file out of
+        // EXPORT: check every box, then make the spreadsheet. ios.sh copies the file out of
         // the app's temporary directory afterwards.
         if env["EXPORT"] == "1" {
+            checkEverything(app)
             app.buttons["Make the spreadsheet"].tap()
             let make = app.buttons["Make the spreadsheet"]
             XCTAssertTrue(make.waitForExistence(timeout: 10), "no finish screen")
@@ -303,7 +345,8 @@ final class HarnessUITests: XCTestCase {
             let cardText = t.first { $0.hasPrefix("Card ") } ?? ""
             let card = Int(cardText.dropFirst(5).prefix { $0.isNumber }) ?? 0
             let i = t.firstIndex { $0.hasPrefix("Column ") } ?? 0
-            let item = i + 1 < t.count ? t[i + 1] : ""
+            // An item's second line (the card's own note) is not on the cards list.
+            let item = i + 1 < t.count ? String(t[i + 1].prefix { $0 != "\n" }) : ""
             let section = i + 2 < t.count ? t[i + 2] : ""
             return (card, item, section, t.first { $0.hasPrefix("Cell ") } ?? "")
         }
@@ -394,7 +437,7 @@ final class HarnessUITests: XCTestCase {
         shot("wf2-review")
         XCTAssertTrue(app.buttons["All cards"].waitForExistence(timeout: 30))
         app.buttons["All cards"].tap()
-        XCTAssertTrue(app.buttons["Make the spreadsheet"].waitForExistence(timeout: 30))
+        XCTAssertTrue(onCards(app, timeout: 30))
         note("cards: \(texts(app).prefix(6))")
         shot("wf2-cards")
         for e in expected {
@@ -408,6 +451,7 @@ final class HarnessUITests: XCTestCase {
             XCTAssertTrue(ok, "C\(e.card) \(e.item) should be \(e.value): \(row.label)")
             scrollToTop(app)
         }
+        checkEverything(app)
         app.buttons["Make the spreadsheet"].tap()
         let make = app.buttons["Make the spreadsheet"]
         XCTAssertTrue(make.waitForExistence(timeout: 10), "no finish screen")
