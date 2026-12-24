@@ -133,7 +133,10 @@ struct ReadingScreen: View {
                         // cell 1 lost the volunteer's place (Eric: "Back goes
                         // all the way back to the beginning"). So it carries on.
                         Button(startLabel) {
-                            model.index = model.index > 0 ? model.index : model.startIndex
+                            // A draft picked up again starts at the first box still to do.
+                            if model.index == 0 {
+                                model.index = model.startIndex > 0 ? model.startIndex : (model.cells.firstIndex(where: model.needsChecking) ?? 0)
+                            }
                             model.syncEntryToCurrentCell()
                             model.path.append(.review)
                         }

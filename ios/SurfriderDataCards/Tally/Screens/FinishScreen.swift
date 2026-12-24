@@ -1,10 +1,10 @@
 //
 //  8 — Finish and send
 //
-//  The export gate: warnings, not walls. You can send it anyway -- you are the
-//  one who saw the paper. A warning somebody can override beats a gate they
-//  route around, which is the argument in `checkExportGate` in
-//  src/lib/schema.ts and the reason nothing here refuses.
+//  One wall, and it stands before this screen: every box on the review list has
+//  to be checked before a spreadsheet is made (the owner, 24 December 2026).
+//  What is listed here is still warnings, which somebody who saw the paper can
+//  override -- the argument in `checkExportGate` in src/lib/schema.ts.
 //
 
 import SwiftUI
@@ -60,7 +60,7 @@ struct FinishScreen: View {
                     .font(Nocturne.Face.title(28))
                     .tracking(-0.28)
                     .foregroundStyle(Nocturne.text)
-                Text("Warnings, not walls. You can send it anyway — you are the one who saw the paper.")
+                Text("Every box that needed a person has been checked. Anything below is only a warning.")
                     .font(Nocturne.Face.body(13))
                     .lineSpacing(3)
                     .foregroundStyle(Nocturne.text(60))
@@ -126,7 +126,7 @@ struct FinishScreen: View {
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(working || model.values.isEmpty || !model.event.isComplete)
+                .disabled(working || model.values.isEmpty || !model.event.isComplete || !model.leftToCheck.isEmpty)
                 .pinnedActions()
             }
         }

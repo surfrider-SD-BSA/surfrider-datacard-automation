@@ -20,8 +20,10 @@ struct CardsScreen: View {
         ScreenBody {
             NavBar(back: "Checking") { dismiss() } trailing: {
                 HomeButton(model: model)
-                Button("Finish") { model.path.append(.finish) }
-                    .buttonStyle(ChromeButtonStyle(size: 15))
+                if model.leftToCheck.isEmpty {
+                    Button("Finish") { model.path.append(.finish) }
+                        .buttonStyle(ChromeButtonStyle(size: 15))
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -29,11 +31,11 @@ struct CardsScreen: View {
                     .font(Nocturne.Face.title(26))
                     .tracking(-0.26)
                     .foregroundStyle(Nocturne.text)
-                Text("\(model.checkedCount) of \(model.allCells.count) filled in · tap a row to look at the picture again")
+                Text("\(model.cells.count - model.leftToCheck.count) of \(model.cells.count) checked · tap a row to look at the picture again")
                     .font(Nocturne.Face.body(13))
                     .foregroundStyle(Nocturne.text(55))
                     .contentTransition(.numericText())
-                    .animation(Nocturne.Motion.entry, value: model.checkedCount)
+                    .animation(Nocturne.Motion.entry, value: model.leftToCheck.count)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .pageMargin()
@@ -78,9 +80,17 @@ struct CardsScreen: View {
             }
             .softScrollEdges()
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Button("Make the spreadsheet") { model.path.append(.finish) }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .pinnedActions()
+                // No spreadsheet until every box on this list has been looked at.
+                let left = model.leftToCheck.count
+                Group {
+                    if left > 0 {
+                        Button("Check the \(left) box\(left == 1 ? "" : "es") left") { model.checkWhatIsLeft() }
+                    } else {
+                        Button("Make the spreadsheet") { model.path.append(.finish) }
+                    }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .pinnedActions()
             }
         }
         .navigationBarBackButtonHidden()
@@ -151,10 +161,10 @@ struct CardsScreen: View {
     }
 
     private var blankNote: String {
-        let untouched = model.untouched.count
+        let left = model.leftToCheck.count
         var text = "Rows left blank on the paper go to the spreadsheet as nothing, not as zero."
-        if untouched > 0 {
-            text += " \(untouched) value\(untouched == 1 ? " is" : "s are") still as the tool read \(untouched == 1 ? "it" : "them") — those are in accent above."
+        if left > 0 {
+            text += " The \(left == 1 ? "number" : "\(left) numbers") in color above still \(left == 1 ? "needs" : "need") checking before the spreadsheet can be made."
         }
         return text
     }

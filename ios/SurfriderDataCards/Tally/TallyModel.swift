@@ -114,6 +114,16 @@ final class TallyModel: ObservableObject {
     /// documented where it is set.
     @Published private(set) var cells: [FlatCell] = []
 
+    /// The boxes on the review list nobody has settled yet. The spreadsheet
+    /// waits for these (the owner, 24 December 2026: "just make people do it").
+    /// Settled is a number typed, "Nothing there", or Next on the tool's number
+    /// under its picture -- scrolling past a box is none of them.
+    var leftToCheck: [FlatCell] { cells.filter(needsChecking) }
+
+    func needsChecking(_ flat: FlatCell) -> Bool {
+        values[flat.key] == nil || untouched[flat.key] != nil
+    }
+
     /// How many cells were taken as read and kept off the list.
     var takenAsReadCount: Int { allCells.count - cells.count }
 
@@ -143,7 +153,7 @@ final class TallyModel: ObservableObject {
     /// Kept apart from `values` because the spreadsheet records, per value,
     /// whether a human entered it. A machine reading a reviewer scrolled past
     /// is not the same evidence as a number somebody read off the picture.
-    /// Touching a box takes its cell out of here.
+    /// Committing a number takes its cell out of here.
     @Published private(set) var untouched: [CellKey: ScanCell.Prefill] = [:]
 
     /// The boxes whose pictures were on the review screen. Only these go into
@@ -171,6 +181,11 @@ final class TallyModel: ObservableObject {
     /// Where the reviewer is, and what is on the keypad.
     @Published var index = 0
     @Published var entry = ""
+
+    /// Whether the keypad has been used on this box since it came up: from then
+    /// on the number on it is the person's. The box itself is only checked once
+    /// they press Next, so a key pressed and then abandoned settles nothing.
+    @Published private(set) var typing = false
 
     // MARK: Finishing
 
@@ -417,6 +432,7 @@ final class TallyModel: ObservableObject {
     /// Load the keypad with whatever this cell already holds, so that moving
     /// back to a cell shows what is in it rather than an empty box.
     func syncEntryToCurrentCell() {
+        typing = false
         guard let current else { entry = ""; return }
         entry = values[current.key].map(String.init) ?? ""
     }
@@ -431,7 +447,7 @@ final class TallyModel: ObservableObject {
         // appending to a pre-filled 14 gives 143 -- so correcting the tool's
         // guess would mean spotting that you have to clear it first, on the one
         // screen where the whole job is correcting the tool's guesses.
-        let replacingMachineReading = untouched[current.key] != nil
+        let replacingMachineReading = untouched[current.key] != nil && !typing
 
         switch key {
         case "C": entry = ""
@@ -439,9 +455,7 @@ final class TallyModel: ObservableObject {
         default: entry = String(((replacingMachineReading ? "" : entry) + key).prefix(4))
         }
 
-        // The moment a person touches the keypad this box is theirs, however it
-        // started out, and the export stops calling it a machine reading.
-        untouched.removeValue(forKey: current.key)
+        typing = true
     }
 
     /// Write the value and move on. `nil` records a true zero -- "Nothing there".
@@ -452,15 +466,39 @@ final class TallyModel: ObservableObject {
             untouched.removeValue(forKey: current.key)
         } else if let typed = Int(entry) {
             values[current.key] = typed
+            untouched.removeValue(forKey: current.key)
         }
         scheduleSave()
 
         entry = ""
-        if index + 1 >= cells.count {
-            path.append(.cards)
-        } else {
-            index += 1
+        typing = false
+        if let next = nextToCheck {
+            index = next
             syncEntryToCurrentCell()
+        } else {
+            path.append(.cards)
+        }
+    }
+
+    /// The next box still to be checked: the ones after this first, then any
+    /// passed over earlier. Nil when this is the last one.
+    var nextToCheck: Int? {
+        let open = cells.indices.filter { $0 != index && needsChecking(cells[$0]) }
+        return open.first { $0 > index } ?? open.first
+    }
+
+    /// Straight to the first box still to be checked, from the cards or finish
+    /// screen. Goes back to the checking screen already underneath, if there is
+    /// one, rather than stacking another on top.
+    func checkWhatIsLeft() {
+        guard let first = cells.firstIndex(where: needsChecking) else { return }
+        index = first
+        syncEntryToCurrentCell()
+        if let at = path.lastIndex(of: .review) {
+            path = Array(path[...at])
+        } else {
+            path.removeAll { $0 == .cards || $0 == .finish }
+            path.append(.review)
         }
     }
 
@@ -570,8 +608,8 @@ final class TallyModel: ObservableObject {
 
     // MARK: - Export
 
-    /// The gate: warnings, not walls. You can send it anyway -- you are the one
-    /// who saw the paper.
+    /// What to know before it goes. These are warnings; the one wall is
+    /// `leftToCheck`, which has to be empty before a spreadsheet is made.
     struct GateItem: Identifiable {
         enum Tone { case pass, warning, privacyNote }
         let id = UUID()
@@ -630,7 +668,7 @@ final class TallyModel: ObservableObject {
         if !untouched.isEmpty {
             items.append(.init(
                 tone: .warning,
-                text: "\(untouched.count) value\(untouched.count == 1 ? " was" : "s were") filled in by the tool and not checked. They go to the spreadsheet marked as machine-read."
+                text: "\(untouched.count) value\(untouched.count == 1 ? " was" : "s were") read confidently by the phone and not shown to you. They go to the spreadsheet marked as machine-read."
             ))
         }
 
@@ -660,6 +698,10 @@ final class TallyModel: ObservableObject {
 
     func makeSpreadsheet() async {
         exportError = nil
+        guard leftToCheck.isEmpty else {
+            exportError = "\(leftToCheck.count) box\(leftToCheck.count == 1 ? "" : "es") still to check first."
+            return
+        }
         var byCard: [Int: [[Int]]] = [:]
         for (key, value) in values { byCard[key.card, default: []].append([key.row, value]) }
 
