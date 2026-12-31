@@ -79,6 +79,9 @@ describe("what a person looks at", () => {
     expect(why(box(6, 0.97, {}, { copy: "6." }))).toBe("tally or mark");
     expect(why(box(6, 0.97))).toBe(null);
     expect(why(box(6, 0.97, { full: [8, 0.9], hard: [8, 0.9] }))).toBe("readers disagree");
+    expect(why(box(10, 0.999, { count: [210, 0.985] }, { copy: "110" }))).toBe("readers disagree"); // "~10"
+    expect(why(box(10, 0.999, { count: [210, 0.6] }, { copy: "110" }))).toBe(null);
+    expect(why(box(10, 0.999, { count: [110, 0.985] }, { copy: "110" }))).toBe(null);
   });
 
   it("sees one number written over two rows", () => {

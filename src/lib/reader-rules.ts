@@ -159,6 +159,19 @@ function looksLikeAMark(b: ReadBox, ours: number): boolean {
     || (ours === 0 && /[1-9]/.test(t)) || (ours === 1 && /^[1Il|/\\'.\-]$/.test(t));
 }
 
+/**
+ * One reader is sure of our number with one more digit before it: "~10" is read
+ * as 210. The copy mostly says so too (`mustSee`), but it is a coin toss between
+ * "210" and "110". Not a 1, which is how a last tally stroke is read.
+ */
+function digitInFront(b: ReadBox, ours: number): boolean {
+  const s = String(ours);
+  return ours > 0 && Object.values(b.reads).some(([v, sure]) => {
+    const t = String(v);
+    return sure >= 0.9 && t.length === s.length + 1 && t.endsWith(s) && t[0] !== "1";
+  });
+}
+
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
@@ -169,7 +182,7 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
     if (sign) { out[i]!.why = sign; always++; return; }
     if (settled(b)) return;
     const d = doubt(b, DOUBT, v);
-    if (d > 0.2) out[i]!.why = "readers disagree";
+    if (d > 0.2 || digitInFront(b, v)) out[i]!.why = "readers disagree";
     const twoRows = v >= 10 && [-1, 1].some((s) => at.get(`${b.card}:${b.row + s}`) === v); // one number written big over two rows
     if ((looksLikeTallies(b, v) && d > 0.005) || ((looksLikeAMark(b, v) || twoRows) && d > 0.02)) line.push({ i, doubt: doubt(b, VOTE, v) });
   });
