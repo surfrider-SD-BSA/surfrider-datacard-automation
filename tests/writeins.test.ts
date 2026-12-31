@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanWriteIn, darkened, thingsIn, WRITE_IN_ROWS, writeInItems, writeInRegion } from "../src/lib/writeins";
+import { cleanWriteIn, darkened, thingsIn, WRITE_IN_ROWS, writeInItems, writeInRegion, readsWords } from "../src/lib/writeins";
 
 // What Apple Vision read in real write-in rows (out/exp/writein/v40.json, 18 Dec).
 describe("cleanWriteIn", () => {
@@ -58,5 +58,12 @@ describe("writeInItems", () => {
   it("splits a list into things", () => {
     expect(writeInItems("string, sandpaper, (unfetti 4", 4).map((i) => i.name)).toEqual(["string", "sandpaper", "unfetti"]);
     expect(writeInItems("(e.g. cardboard) 1111", 4)).toEqual([{ name: "cardboard", count: 4 }]);
+  });
+
+  it("gives the text reader every write-in row when the handwriting readers read, a number in it or not", () => {
+    expect(readsWords({ writeIn: {}, hasValue: false, rowCut: {} })).toBe(true); // "duct tape 1, confetti 100", nothing in the box
+    expect(readsWords({ writeIn: {}, hasValue: true })).toBe(true);
+    expect(readsWords({ writeIn: {}, hasValue: false })).toBe(false);
+    expect(readsWords({ hasValue: true, rowCut: {} })).toBe(false);
   });
 });

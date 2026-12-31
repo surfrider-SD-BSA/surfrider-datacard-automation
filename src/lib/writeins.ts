@@ -41,6 +41,14 @@ export function writeInRegion(total: Rect, tally: Rect, page: { width: number; h
 }
 
 /**
+ * Whether the text reader is given a row. With the handwriting readers
+ * (`rowCut`) every write-in row: "duct tape 1, confetti 100" beside an empty box
+ * has no number to go by, only what looks like tallies, and was left out until 31
+ * December 2026. Otherwise only a row with a number has something to name.
+ */
+export const readsWords = (cell: { writeIn?: unknown; hasValue: boolean; rowCut?: unknown }) => !!cell.writeIn && (cell.hasValue || !!cell.rowCut);
+
+/**
  * A write-in row's picture with light pencil made dark: whatever is a little
  * darker than the paper (the level two fifths of the picture are lighter
  * than) comes out four times as dark. The phone's text reader finds words in 41

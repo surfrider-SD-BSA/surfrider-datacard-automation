@@ -72,7 +72,7 @@ import {
   type Reader,
 } from "./lib/reader-rules";
 import { fillTemplate, suggestFilename } from "./lib/xlsx";
-import { cleanWriteIn, darkened, thingsIn, WRITE_IN_ROWS, writeInItems } from "./lib/writeins";
+import { cleanWriteIn, darkened, readsWords, thingsIn, WRITE_IN_ROWS, writeInItems } from "./lib/writeins";
 import type { ExtractedCard as ExportCard, TrainingBox } from "./lib/xlsx";
 
 // ---------------------------------------------------------------------------
@@ -624,14 +624,13 @@ function tallyStripBoxes() {
 
 /**
  * Every "Other (write-in)" row's picture (lib/writeins.ts), for the phone's
- * text reader to read what the volunteer wrote there. Only rows with a number
- * or marks in them: an empty Other row has nothing to name. Each row comes
- * twice, as it is and `darkened`; `writeInTexts` takes the first with words.
+ * text reader to read what the volunteer wrote there (`readsWords`). Each row
+ * comes twice, as it is and `darkened`; `writeInTexts` takes the first with words.
  */
 function writeInAreas() {
   return [(g: GrayImage) => g, darkened].flatMap((as) => state.cards.flatMap((card) =>
     card.cells
-      .filter((cell) => cell.writeIn && (cell.hasValue || cell.unfound))
+      .filter(readsWords)
       .map((cell) => {
         const w = as(cell.writeIn!);
         return {
