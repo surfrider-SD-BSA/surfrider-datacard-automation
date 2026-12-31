@@ -516,8 +516,10 @@ function besideName(cut: RowCut, blank: RowCut, column: string): boolean {
   const x = column === "left" ? 96 : ROOM; // past the card's own line down the left
   const at = { x, y: cut.top + 4, width: Math.min(cut.left - 6, cut.tallies[0] + 60) - x, height: cut.high - 8 }, piece = cropGray(cut.row, at);
   const print = printedOn(piece, cropGray(blank.row, { x: at.x - ROOM, y: at.y - ROOM, width: at.width + 2 * ROOM, height: at.height + 2 * ROOM }));
-  return tallestPenMark(piece, print) >= PEN_MARK;
+  return tallestPenMark(piece, print) >= NAME_MARK;
 }
+// At 0.2 two light 1s were missed; the 374 rows more this offers on 13 cleanups hold those two, and the readers call the rest empty.
+const NAME_MARK = 0.17;
 
 /** Whether there is a stroke right on the number box's own line. On the 13 cleanups' 12,200 rows nothing else is seen in, this finds three, all real. */
 function onLine(cut: RowCut): boolean {
