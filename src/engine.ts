@@ -210,7 +210,7 @@ function rankedCells() {
   // A written number is our tuned reader's where it has read the box (mainReading in lib/prefill.ts),
   // and a tally-only box our tally readers' count where they give one (tallyFromReaders).
   const all = state.cards.flatMap((card) =>
-    card.cells.map((cell) => {
+    card.cells.filter((cell) => !cell.unfound).map((cell) => {
       const key = `${card.cardNumber}:${cell.row}`;
       const read = prefillFor(cell);
       const counted = read && cell.tallyOnly ? tallyFromReaders(read, state.tally.get(key)) : read;
@@ -360,7 +360,7 @@ function cardsForReview(): unknown[] {
     cardNumber: card.cardNumber,
     column: columnLetter(card.cardNumber),
     missingSides: card.missingSides,
-    cells: card.cells.flatMap((cell) => {
+    cells: card.cells.filter((cell) => state.hand || !cell.unfound).flatMap((cell) => {
       const { accepted, prefill: hand } = ranked[k++]!;
       const why = state.hand?.get(`${card.cardNumber}:${cell.row}`)?.why ?? null;
       // Nothing written there, say the handwriting readers: left blank, like any box the app did not offer.
@@ -746,7 +746,14 @@ function handFinish(params: { detail?: boolean }) {
   for (const b of boxes) b.slash = nothing.has(`${b.card}:${b.row}`);
   const answers = readCleanup(boxes);
   state.hand = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, answers[i]!]));
-  for (const card of state.cards) for (const cell of card.cells) delete cell.rowCut;
+  for (const card of state.cards) {
+    for (const cell of card.cells) {
+      delete cell.rowCut;
+      // The readers found a number where the app had seen only a speck.
+      if (cell.unfound && (state.hand.get(`${card.cardNumber}:${cell.row}`)!.value > 0)) cell.hasValue = true;
+      delete cell.unfound;
+    }
+  }
   return { cards: cardsForReview(), ...(params.detail ? { detail: boxes.map((b, i) => ({ ...b, ...answers[i]! })) } : {}) };
 }
 

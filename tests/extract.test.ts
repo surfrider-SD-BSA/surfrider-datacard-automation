@@ -45,6 +45,16 @@ describe("cells carry their own crop, not the page", () => {
     expect(rest).toEqual(found[0]); // nothing else about the box changes
   });
 
+  it("hands a box with only a faint stroke in it to the new readers, and to nobody else", () => {
+    const faint = { ...page, data: page.data.slice() }, cell = map.cells.find((c) => c.row !== row && c.column === "left")!;
+    const x = Math.round(cell.total.x + cell.total.width / 2), y0 = Math.round(cell.total.y + cell.total.height / 2);
+    for (let y = y0; y < y0 + 6; y++) for (let dx = 0; dx < 2; dx++) faint.data[y * page.width + x + dx] = 200; // too short and pale to be found
+    expect(cellsForSide(faint, 7, map, "front").map((c) => c.row)).toEqual([row]);
+    const more = cellsForSide(faint, 7, map, "front", null, true);
+    expect(more.map((c) => [c.row, c.unfound ?? false, c.hasValue])).toEqual([[row, false, true], [cell.row, true, false]]);
+    expect(more[1]!.rowCut).toEqual(cutRow(faint, cell, rightColumnStart(map.cells)));
+  });
+
   it("keeps a crop far smaller than the page", () => {
     const kept = found[0]!.image;
     expect(kept.width).toBeLessThan(page.width);

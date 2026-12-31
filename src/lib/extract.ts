@@ -123,6 +123,12 @@ export interface ExtractedCell {
    * each, so only kept when asked for.
    */
   rowCut?: RowCut;
+  /**
+   * With `keepRows` only: there is some ink here, but none of the tests above
+   * found writing in it. The new readers say whether it is a number
+   * (`handFinish` in engine.ts); nobody else is offered it.
+   */
+  unfound?: boolean;
   pageNumber: number;
 }
 
@@ -486,6 +492,21 @@ function countStrip(image: GrayImage, tally: Rect) {
  */
 const TWO_READERS = { far: 5, agreed: 0.9 };
 
+/**
+ * How much of a box, inside its printed lines, is clearly darker than its
+ * paper. On four cleanups of 2026 the shape tests left 7 of 429 boxes with
+ * writing in them out, all faint 1s and tallies: with `keepRows` whatever is
+ * over `SOME_INK` goes to the new readers, who tell a number from a speck.
+ */
+function inkOverPaper(image: GrayImage, r: Rect): number {
+  const x0 = Math.round(r.x + 6), x1 = Math.round(r.x + r.width - 6), y0 = Math.round(r.y + 5), y1 = Math.round(r.y + r.height - 5);
+  const inside = cropGray(image, { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }).data, paper = inside.slice().sort()[inside.length >> 1]!;
+  let dark = 0;
+  for (const v of inside) if (v < paper - 35) dark++;
+  return inside.length ? dark / inside.length : 0;
+}
+const SOME_INK = { box: 0.002, tally: 0.005 };
+
 export function cellsForSide(
   image: GrayImage,
   pageNumber: number,
@@ -747,6 +768,27 @@ export function cellsForSide(
     });
   }
 
+  if (keepRows) {
+    const found = new Set(out.map((c) => c.row));
+    for (const cell of map.cells) {
+      const item = itemForRow(cell.row);
+      if (!item || found.has(cell.row) || excluded(map, cell.total)) continue;
+      const ink = inkOverPaper(image, cell.total), tallyInk = inkOverPaper(image, cell.tally);
+      if (ink <= SOME_INK.box && tallyInk <= SOME_INK.tally) continue;
+      const region = cropRegion(cell.total, cell.tally, image), rect = rebase(cell.total, region), tallyRect = rebase(cell.tally, region);
+      const top = Math.min(rect.y, tallyRect.y);
+      out.push({
+        row: cell.row, itemName: item.name, section: item.section, side, ink, tallyInk, hasValue: false, tallyOnly: false,
+        digitValue: null, digitConfidence: 0, tallyCount: null, tallyConfidence: 0,
+        rect, tallyRect,
+        contextRect: { x: tallyRect.x, y: top - 2, width: rect.x + rect.width - tallyRect.x, height: Math.max(rect.height, tallyRect.height) + 4 },
+        image: cropGray(image, region),
+        ...(WRITE_IN_ROWS.has(cell.row) ? { writeIn: cropGray(image, writeInRegion(cell.total, cell.tally, image)) } : {}),
+        rowCut: cutRow(image, cell, rightStart),
+        unfound: true, pageNumber,
+      });
+    }
+  }
   return out;
 }
 
