@@ -15,6 +15,7 @@ import { boxMarked, cropGray, marksIn, stripMarked, tallestMark } from "./marks"
 import { countBoxTally, countTally, salvageCount, TWO_UPRIGHTS } from "./tally";
 import type { CardPages, PageForPairing } from "./register";
 import { RECONCILE_DEFAULTS } from "./reading";
+import { cutRow, rightColumnStart, type RowCut } from "./reader-pictures";
 import { itemForRow, type CardSide } from "./taxonomy";
 import { WRITE_IN_ROWS, writeInRegion } from "./writeins";
 
@@ -116,6 +117,12 @@ export interface ExtractedCell {
    * were (lib/writeins.ts). Read by the phone's text reader.
    */
   writeIn?: GrayImage;
+  /**
+   * The whole row at full size, for the new readers (lib/reader-pictures.ts).
+   * Cut here because the page is let go once its cells are out. About 200 KB
+   * each, so only kept when asked for.
+   */
+  rowCut?: RowCut;
   pageNumber: number;
 }
 
@@ -492,8 +499,11 @@ export function cellsForSide(
    * cost.
    */
   model: DigitModel | null = null,
+  /** Keep each written-in box's whole row as well (`rowCut`). */
+  keepRows = false,
 ): ExtractedCell[] {
   const out: ExtractedCell[] = [];
+  const rightStart = keepRows ? rightColumnStart(map.cells) : 0;
 
   for (const cell of map.cells) {
     const item = itemForRow(cell.row);
@@ -732,6 +742,7 @@ export function cellsForSide(
       ),
       image: cropGray(image, region),
       ...(WRITE_IN_ROWS.has(cell.row) ? { writeIn: cropGray(image, writeInRegion(cell.total, cell.tally, image)) } : {}),
+      ...(keepRows ? { rowCut: cutRow(image, cell, rightStart) } : {}),
       pageNumber,
     });
   }

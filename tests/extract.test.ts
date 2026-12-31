@@ -5,6 +5,7 @@ import type { CellMap } from "../src/lib/cells";
 import { decodeModel, OVERSEGMENTED_CONFIDENCE } from "../src/lib/digits";
 import { cellsForSide, viewRect } from "../src/lib/extract";
 import type { GrayImage } from "../src/lib/image";
+import { cutRow, rightColumnStart } from "../src/lib/reader-pictures";
 import { isAutoAccepted, prefillFor } from "../src/lib/prefill";
 
 const map: CellMap = JSON.parse(
@@ -33,6 +34,15 @@ describe("cells carry their own crop, not the page", () => {
 
   it("finds the cell that was written in, and only that one", () => {
     expect(found.map((c) => c.row)).toEqual([row]);
+  });
+
+  it("keeps the whole row for the new readers only when asked, the same as cut from the page", () => {
+    expect(found[0]!.rowCut).toBeUndefined();
+    const [kept] = cellsForSide(page, 7, map, "front", null, true);
+    const cell = map.cells.find((c) => c.row === row)!;
+    expect(kept!.rowCut).toEqual(cutRow(page, cell, rightColumnStart(map.cells)));
+    const { rowCut, ...rest } = kept!;
+    expect(rest).toEqual(found[0]); // nothing else about the box changes
   });
 
   it("keeps a crop far smaller than the page", () => {
