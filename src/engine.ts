@@ -193,6 +193,8 @@ const state = {
   handBoxes: new Map<string, ReadBox>(),
   /** Their answers once every box is read (`handFinish`): then nothing above has a say any more. */
   hand: null as Map<string, BoxAnswer> | null,
+  /** The boxes a person settled before this reading, keyed "card:row" (`ProcessParams.typed`). */
+  typed: new Set<string>(),
 };
 
 /** Every cell of the scan in order, with its reading and the phone's second opinion, ranked. */
@@ -348,6 +350,13 @@ interface ProcessParams {
   fileSize: number;
   /** Keep each box's whole row for the handwriting readers (`handPictures`). */
   rows?: boolean;
+  /**
+   * The boxes a person has already settled on this scan, as [card, row]: a
+   * draft's, or the earlier cards' when more are added. They stay on the list
+   * whatever is found this time. The other set of readers finds other boxes, and
+   * a number somebody typed must not go out where nobody can see it.
+   */
+  typed?: [number, number][];
 }
 
 /** The scan's cards as Swift shows them. */
@@ -364,7 +373,7 @@ function cardsForReview(): unknown[] {
       const { accepted, prefill: hand } = ranked[k++]!;
       const why = state.hand?.get(`${card.cardNumber}:${cell.row}`)?.why ?? null;
       // Nothing written there, say the handwriting readers: left blank, like any box the app did not offer.
-      if (state.hand && accepted && hand!.value === 0) return [];
+      if (state.hand && accepted && hand!.value === 0 && !state.typed.has(`${card.cardNumber}:${cell.row}`)) return [];
       const prefill = state.hand ? hand : prefillFor(cell);
       return [{
         row: cell.row,
@@ -419,11 +428,15 @@ async function process(params: ProcessParams) {
   state.fileName = params.fileName;
   state.fileSize = params.fileSize;
 
+  state.typed = new Set((params.typed ?? []).map(([card, row]) => `${card}:${row}`));
+  const rows = (params.rows ?? false) || state.typed.size > 0;
+
   const pages: PageCells[] = [];
   const pool = await readPool(refs);
   let read = 0;
   const pageCount = await rasterizePdf(file, async ({ pageNumber, image, total }) => {
     const done = (page: PageCells) => {
+      if (!params.rows) for (const cell of page.cells) delete cell.rowCut; // big, and only the handwriting readers want them
       pages.push(page);
       read++;
       progress("reading", (read / total) * 0.98, { pageNumber: read, total });
@@ -431,7 +444,7 @@ async function process(params: ProcessParams) {
     if (pool) {
       // Wait for a free reader, not for this page: decoding goes on while the
       // others read, and at most one page per reader is held at a time.
-      await pool.submit(pageNumber, image, params.rows ?? false, done);
+      await pool.submit(pageNumber, image, rows, done);
       return;
     }
     const registered = registerAgainstBestSide(image, targets, pageNumber);
@@ -442,7 +455,7 @@ async function process(params: ProcessParams) {
       bannerOverlap: registered.bannerOverlap,
       ruleOverlap: registered.ruleOverlap,
       cells: registered.trusted
-        ? cellsForSide(registered.image, pageNumber, refs.maps[registered.side], registered.side, refs.digits, params.rows)
+        ? cellsForSide(registered.image, pageNumber, refs.maps[registered.side], registered.side, refs.digits, rows)
         : [],
     });
   });
@@ -454,6 +467,15 @@ async function process(params: ProcessParams) {
   progress("pairing", 0.99);
   const { cards, problems } = pairIntoCards(pages);
   state.cards = cards.map(assembleCard);
+  for (const card of state.cards) {
+    for (const cell of card.cells) {
+      if (cell.unfound && state.typed.has(`${card.cardNumber}:${cell.row}`)) {
+        delete cell.unfound;
+        cell.hasValue = true;
+      }
+    }
+    if (!params.rows) card.cells = card.cells.filter((cell) => !cell.unfound);
+  }
   state.problems = problems;
   state.second.clear();
   state.others.clear();

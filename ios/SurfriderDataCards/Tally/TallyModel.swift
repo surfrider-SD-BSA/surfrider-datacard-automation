@@ -321,7 +321,8 @@ final class TallyModel: ObservableObject {
 
     // MARK: - Reading a scan
 
-    func read(pdf url: URL) async {
+    /// `typed`: the boxes a person has settled on these cards already; a draft's are added here.
+    func read(pdf url: URL, typed: Set<CellKey> = []) async {
         readingError = nil
         clearScan()
         lastRead = url
@@ -332,7 +333,11 @@ final class TallyModel: ObservableObject {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
         do {
-            let result = try await engine.process(pdf: url) { _ in }
+            var typed = typed
+            if let draft = pendingRestore, let unchecked = draft.unchecked, draft.fileName == url.lastPathComponent, draft.fileSize == Self.fileSize(url) {
+                typed.formUnion(Set(draft.values.keys).subtracting(unchecked))
+            }
+            let result = try await engine.process(pdf: url, typed: Array(typed)) { _ in }
             scan = result
             allCells = result.cards.flatMap { card in
                 card.cells.map { FlatCell(key: CellKey(card: card.cardNumber, row: $0.row), column: card.column, cell: $0) }
@@ -531,7 +536,7 @@ final class TallyModel: ObservableObject {
         let keptWriteIns = writeIns
 
         path = [.event, .capture]
-        await read(pdf: pdf)
+        await read(pdf: pdf, typed: Set(keptValues.keys).subtracting(keptUntouched.keys))
         guard let after = scan?.cards, readingError == nil else { return false }
 
         let pagesOf = { (card: ScanCard) in Set(card.cells.map(\.pageNumber)) }

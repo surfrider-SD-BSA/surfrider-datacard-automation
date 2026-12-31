@@ -304,7 +304,7 @@ final class Engine: NSObject, ObservableObject {
     /// rather than passed as a string: a scan is tens of megabytes, and base64
     /// through `evaluateJavaScript` would be that again with a JavaScript
     /// parser in front of it.
-    func process(pdf url: URL, onProgress: @escaping (EngineProgress) -> Void) async throws -> ScanResult {
+    func process(pdf url: URL, typed: [CellKey] = [], onProgress: @escaping (EngineProgress) -> Void) async throws -> ScanResult {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         let token = WebAssetSchemeHandler.stage(url)
         defer { WebAssetSchemeHandler.unstage(token) }
@@ -321,6 +321,8 @@ final class Engine: NSObject, ObservableObject {
             "fileName": url.lastPathComponent,
             "fileSize": size,
             "rows": hand,
+            // Stay on the list whatever this reading finds (`ProcessParams.typed` in src/engine.ts).
+            "typed": typed.map { [$0.card, $0.row] },
         ] as [String: Any])
         // The handwriting readers' numbers stand on their own. Should they fail, the scan is read as it was before them.
         if hand, let cards = try? await handReading() {
