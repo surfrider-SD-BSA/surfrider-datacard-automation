@@ -77,6 +77,17 @@ describe("cells carry their own crop, not the page", () => {
     expect(cellsForSide(scan, 7, map, "front", null, true).some((c) => c.row === cell.row)).toBe(false); // without the blank card nobody looks there
   });
 
+  it("finds a 1 drawn right on the box's own line, and not the line itself", () => {
+    const cell = map.cells.find((c) => c.row !== row && c.column === "left" && !WRITE_IN_ROWS.has(c.row))!, scan = { ...page, data: page.data.slice() };
+    const x = Math.round(cell.total.x), { y, height } = cell.total;
+    const down = (y0: number, y1: number, grey: number) => { for (let v = Math.round(y0); v < y1; v++) for (let dx = -1; dx < 3; dx++) scan.data[v * scan.width + x + dx] = grey; };
+    const handed = () => cellsForSide(scan, 7, map, "front", null, true).some((c) => c.row === cell.row);
+    down(y - height, y + 2 * height, 205); // the printed line, on through the rows above and below
+    expect(handed()).toBe(false);
+    down(y + height * 0.2, y + height * 0.8, 130);
+    expect(handed()).toBe(true);
+  });
+
   it("keeps a crop far smaller than the page", () => {
     const kept = found[0]!.image;
     expect(kept.width).toBeLessThan(page.width);

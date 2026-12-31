@@ -106,3 +106,30 @@ export function printedOn(scan: GrayImage, blank: GrayImage): Uint8Array {
 export const ROOM = 8;
 const GROW = 3;
 const BLACK = 130;
+
+/**
+ * How tall a stroke drawn right on the line down the number box's left side is,
+ * as a share of the row between `top` and `foot`. Both searches above leave that
+ * line out, and a "1" was now and then drawn on it. The printed line goes on
+ * above and below the row and the stroke does not, so what counts is what the
+ * band round the line holds here over what it holds there.
+ */
+export function markOnLine({ width: W, height: H, data }: GrayImage, line: number, top: number, foot: number): number {
+  const part = (values: number[], share: number) => values.sort((a, b) => a - b)[Math.floor((values.length - 1) * share)] ?? 0;
+  const near: number[] = [];
+  for (let y = 0; y < H; y++) for (let x = Math.max(0, line - 40); x < Math.min(W, line + 40); x++) near.push(data[y * W + x]!);
+  const paper = part(near, 0.6) - 8;
+  const dark = Array.from({ length: H }, (_, y) => {
+    let sum = 0;
+    for (let x = Math.max(0, line - 10); x < Math.min(W, line + 14); x++) sum += Math.max(0, paper - data[y * W + x]!);
+    return sum;
+  });
+  // The lightest quarter: the rows above and below have their own strokes here.
+  const print = part([...dark.slice(2, Math.max(3, top - 4)), ...dark.slice(foot + 4, -2)], 0.25);
+  let tallest = 0, run = 0, gap = 0;
+  for (let y = top; y < foot; y++) {
+    if (dark[y]! > print + 120) { run += 1 + gap; gap = 0; tallest = Math.max(tallest, run); }
+    else if (++gap > 2) run = gap = 0;
+  }
+  return tallest / (foot - top);
+}
