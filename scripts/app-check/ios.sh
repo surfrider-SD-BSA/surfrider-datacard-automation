@@ -18,6 +18,11 @@
 # app mid-read, correct three boxes, quit, share the PDF again and pick the draft
 # up (testWorkflow and testWorkflowResume in HarnessUITests.swift).
 #
+# HAND=1 has the handwriting readers read (Tally/HandReaders.swift). They cannot run in
+# the simulator, so the same code reads on the Mac: ios/CardReader's phone-read, which
+# the app hands its pictures to through a folder. What each of them said about each box
+# is copied out as hand-readers.json. PHONE_READ=tool uses one already built.
+#
 # It needs no `xcode-select` switch, which needs the owner's password: every
 # command is given DEVELOPER_DIR. And it never touches a simulator it did not
 # make: it reads on its own device, "App Check" (an iPhone 17 on iOS 27.0 unless
@@ -125,10 +130,23 @@ rm -rf "$out"
 mkdir -p "$out"
 
 boot
+hand=""
+if [ "${HAND:-0}" = 1 ]; then
+  reader="${PHONE_READ:-}"
+  if [ -z "$reader" ]; then
+    (cd ios/CardReader && xcodebuild build -scheme phone-read -configuration Release -destination 'platform=macOS,arch=arm64' \
+      -derivedDataPath ../build-card-reader -skipPackagePluginValidation -quiet)
+    reader="$root/ios/build-card-reader/Build/Products/Release/phone-read"
+  fi
+  hand="$(mktemp -d)"
+  "$reader" --serve "$hand" "$root/ios/SurfriderDataCards/readers/glm" > "$out/phone-read.log" 2>&1 &
+  serving=$!
+  trap 'kill $serving 2>/dev/null; rm -rf "$hand"' EXIT
+fi
 # Only a spreadsheet made after this is this run's: a failed run must not show an older one.
 touch "$out/.started"
 status=0
-TEST_RUNNER_OUT="$out" TEST_RUNNER_TARGETS="$targets" TEST_RUNNER_EXPORT="${EXPORT:-0}" TEST_RUNNER_WORKFLOW="${WORKFLOW:-0}" TEST_RUNNER_DRIVE="${DRIVE:-0}" \
+TEST_RUNNER_OUT="$out" TEST_RUNNER_TARGETS="$targets" TEST_RUNNER_EXPORT="${EXPORT:-0}" TEST_RUNNER_WORKFLOW="${WORKFLOW:-0}" TEST_RUNNER_DRIVE="${DRIVE:-0}" TEST_RUNNER_HAND="$hand" \
   xcodebuild test-without-building -project ios/build-uitest/Harness.xcodeproj -scheme Harness \
   ${packages[@]+"${packages[@]}"} \
   -destination "id=$udid" -derivedDataPath "$dd" > "$out/xcodebuild.log" 2>&1 || status=$?
@@ -140,6 +158,10 @@ if [ "${EXPORT:-0}" = 1 ]; then
     -newer "$out/.started" -exec stat -f '%m %N' {} + 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)"
   if [ -n "$made" ]; then cp "$made" "$out/"; fi
   ls "$out"/*.xlsx 2>/dev/null || echo "no spreadsheet came out" >&2
+fi
+
+if [ -n "$hand" ]; then
+  find "$(xcrun simctl get_app_container "$udid" "$bundle" data)/tmp" -name hand-readers.json -newer "$out/.started" -exec cp {} "$out/" \;
 fi
 
 # The log as far as it got, then the verdict: a run cut short is not a result.

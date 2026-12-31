@@ -30,7 +30,8 @@ export interface ReadBox {
   slash?: boolean;
 }
 export type Why = "sum or note" | "word" | "a digit in front" | "one with tallies" | "tallies do not fit" | "100 not in the copy" | "copy is shorter" | "readers disagree" | "tally or mark";
-export interface BoxAnswer { value: number; why: Why | null }
+/** `sure`: how much of the readers' belief is on the number, 0 to 1. */
+export interface BoxAnswer { value: number; why: Why | null; sure: number }
 
 const VOTE: readonly Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2"];
 const DOUBT: readonly Reader[] = ["marks", "full", "hard", "bigrow", "soup", "crowd", "soup4"];
@@ -45,10 +46,9 @@ const get = (b: ReadBox, r: Reader): Reading => {
   return v;
 };
 
-/** A reader's text as a number; anything that is not one is 0. */
+/** A reader's text as a number: its digits, four at the most. No digits, or raised or circled ones among them, is 0. */
 export function readNumber(text: string): number {
-  const s = text.trim();
-  return /^\d{1,4}$/.test(s) ? Number(s) : 0;
+  return /[¹²³⁰⁴-⁹₀-₉①-⑨]/.test(text) ? 0 : Number(text.replace(/[^0-9]/g, "").slice(0, 4));
 }
 
 /** The first two readers agree and are both very sure: no other reader is needed. */
@@ -162,7 +162,7 @@ function looksLikeAMark(b: ReadBox, ours: number): boolean {
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
-  const out: BoxAnswer[] = values.map((value) => ({ value, why: null })), line: { i: number; doubt: number }[] = [];
+  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, settled(b) ? ["clean2", "count"] : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
   let always = 0;
   boxes.forEach((b, i) => {
     const v = values[i]!, sign = mustSee(b, v);
@@ -175,5 +175,21 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   });
   line.sort((a, b) => b.doubt - a.doubt);
   for (const { i } of line.slice(0, Math.max(0, MOST_SHOWN - always))) out[i]!.why ??= "tally or mark";
+  return out;
+}
+
+/**
+ * Cards where the volunteer drew "/" in every empty row: the readers take each
+ * for a 1. `lean` is `strokeLean` of the boxes read as 1. A lone stroke that
+ * leans 25 degrees or more is nothing written, on a card with at least three of
+ * them that are at least 40% of its lone strokes.
+ */
+export function slashes(ones: readonly { card: string; row: number; lean: number | null }[]): Set<string> {
+  const cards = new Map<string, { row: number; lean: number }[]>(), out = new Set<string>();
+  for (const { card, row, lean } of ones) if (lean !== null) cards.set(card, [...(cards.get(card) ?? []), { row, lean }]);
+  for (const [card, strokes] of cards) {
+    const slanted = strokes.filter((s) => s.lean >= 25);
+    if (slanted.length >= 3 && slanted.length >= 0.4 * strokes.length) for (const s of slanted) out.add(`${card}:${s.row}`);
+  }
   return out;
 }

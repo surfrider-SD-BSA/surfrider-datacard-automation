@@ -128,6 +128,8 @@ final class HarnessUITests: XCTestCase {
         XCTAssertFalse(targets.isEmpty, "no targets")
 
         let app = XCUIApplication(bundleIdentifier: appBundleID)
+        // HAND: the Mac reads for the handwriting readers, which do not run in the simulator (ios.sh).
+        if let hand = env["HAND"], !hand.isEmpty { app.launchEnvironment["HAND_READERS_FOLDER"] = hand }
         app.launch()
 
         // Screen 2: the waiting scan starts a cleanup. The date defaults to today; a beach is needed.
@@ -158,7 +160,7 @@ final class HarnessUITests: XCTestCase {
         let nothing = app.buttons["Try another scan"]
         let cardsOnly = app.buttons["See the cards"]
         let began = Date()
-        while !start.exists && !cardsOnly.exists && Date().timeIntervalSince(began) < 1800 {
+        while !start.exists && !cardsOnly.exists && Date().timeIntervalSince(began) < 5400 {
             if nothing.exists && !failed.exists {
                 shot("nothing-found")
                 note("NOTHING FOUND: \(texts(app))")
@@ -172,7 +174,7 @@ final class HarnessUITests: XCTestCase {
             }
             sleep(2)
         }
-        XCTAssertTrue(start.exists || cardsOnly.exists, "reading did not finish in 30 minutes: \(texts(app))")
+        XCTAssertTrue(start.exists || cardsOnly.exists, "reading did not finish in 90 minutes: \(texts(app))")
         note("read in \(Int(Date().timeIntervalSince(began)))s")
         shot("reading-done")
         if cardsOnly.exists {

@@ -2,9 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The app half of the drawer the share extension writes into. The only
-	     entitlement this app has, and the only one it should ever need: there
-	     is no network, no camera, no photo library and no iCloud. -->
+	<!-- The handwriting readers take 2.9 GB of memory at the most
+	     (Tally/HandReaders.swift), more than an app is given unasked. -->
+	<key>com.apple.developer.kernel.increased-memory-limit</key>
+	<true/>
+	<!-- The app half of the drawer the share extension writes into. Nothing
+	     else is asked for: no camera, no photo library and no iCloud. -->
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>$(APP_GROUP_ID)</string>

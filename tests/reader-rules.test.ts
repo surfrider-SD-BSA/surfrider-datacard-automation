@@ -11,12 +11,12 @@ function box(value: number, sure: number, other: Partial<Record<Reader, Reading>
 const why = (b: ReadBox) => readCleanup([b])[0]!.why;
 
 describe("from the readers to a number", () => {
-  it("reads only plain numbers", () => { expect(["12", " 7 ", "", "12+3", "12345", "a"].map(readNumber)).toEqual([12, 7, 0, 0, 0, 0]); });
+  it("takes the digits of what was read, four at the most", () => { expect(["12", " 7 ", "", "0.5", "12345", "a", "x²"].map(readNumber)).toEqual([12, 7, 0, 5, 1234, 0, 0]); });
 
   it("asks nobody else when the first two are very sure of the same number", () => {
     const b: ReadBox = { card: "1", row: 1, reads: { clean2: [14, 0.996], count: [14, 0.999] }, tally: [0, 0.9], copy: "14", rowCopy: "", writeIn: false };
     expect(settled(b)).toBe(true);
-    expect(readCleanup([b])).toEqual([{ value: 14, why: null }]);
+    expect(readCleanup([b])).toEqual([{ value: 14, why: null, sure: 0.9975 }]);
     expect(settled({ ...b, reads: { clean2: [14, 0.994], count: [14, 0.999] } })).toBe(false);
     expect(() => answer({ ...b, reads: { clean2: [14, 0.996], count: [4, 0.999] } })).toThrow(/has not read/); // never a guess from two
   });

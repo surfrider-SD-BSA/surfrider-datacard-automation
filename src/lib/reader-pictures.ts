@@ -108,14 +108,15 @@ function stacked(top: GrayImage, below: GrayImage, width: number, height: number
 export interface RowCut {
   /** From the printed label to 0.45 of a box past the box's right line, 0.6 of a box more above and below than `box`. */
   row: GrayImage;
-  /** The number box and the room round it that a hand uses. */
-  box: GrayImage;
-  /** The tally column, as high as `box`. */
-  tallies: GrayImage;
-  /** The box's left and right printed lines and the top of `box`, in `row`. */
+  /** The box's left and right printed lines, and the top and height of the two pictures below, in `row`. */
   left: number;
   right: number;
   top: number;
+  high: number;
+  /** From where to where the number box goes, with the room round it that a hand uses (`boxOf`). */
+  box: readonly [from: number, to: number];
+  /** From where to where the tally column goes (`talliesOf`). */
+  tallies: readonly [from: number, to: number];
 }
 
 /** Where the right-hand column's rows begin: just past the left column's boxes. */
@@ -136,15 +137,19 @@ export function cutRow(page: GrayImage, cell: { column: string; total: Rect; tal
   }
   const left = Math.round(t.x) - x0, right = Math.round(t.x + t.width) - x0, tx = Math.round(a.x - 4) - x0;
   return {
-    row, left, right, top,
-    box: cropBlack(row, bx - x0, top, Math.min(width, left + pyRound(1.08 * t.width)), top + h),
-    tallies: cropBlack(row, Math.max(0, tx), top, Math.min(width, tx + 4 + Math.max(a.width, left - tx - 4) + 4), top + h),
+    row, left, right, top, high: h,
+    box: [bx - x0, Math.min(width, left + pyRound(1.08 * t.width))],
+    tallies: [Math.max(0, tx), Math.min(width, tx + 4 + Math.max(a.width, left - tx - 4) + 4)],
   };
 }
 
-export const boxAndTallies = (c: RowCut) => stacked(c.box, c.tallies, 448, 280, 144);
-export const boxAndRow = (c: RowCut) => stacked(c.box, c.row, 728, 280, 144);
-export const boxAndBigRow = (c: RowCut) => stacked(c.box, c.row, 1120, 392, 156);
+// Cut when needed, not kept: a scan's rows are held until its last box is read.
+export const boxOf = (c: RowCut) => cropBlack(c.row, c.box[0], c.top, c.box[1], c.top + c.high);
+export const talliesOf = (c: RowCut) => cropBlack(c.row, c.tallies[0], c.top, c.tallies[1], c.top + c.high);
+
+export const boxAndTallies = (c: RowCut) => stacked(boxOf(c), talliesOf(c), 448, 280, 144);
+export const boxAndRow = (c: RowCut) => stacked(boxOf(c), c.row, 728, 280, 144);
+export const boxAndBigRow = (c: RowCut) => stacked(boxOf(c), c.row, 1120, 392, 156);
 
 /**
  * `boxAndRow` with the written number wiped out, so what is read is the count
@@ -152,9 +157,9 @@ export const boxAndBigRow = (c: RowCut) => stacked(c.box, c.row, 1120, 392, 156)
  * runs past its printed left line.
  */
 export function rowWithoutNumber(c: RowCut): GrayImage {
-  const row: GrayImage = { ...c.row, data: c.row.data.slice() }, paper = medianGray(c.box), { width, height } = row;
+  const row: GrayImage = { ...c.row, data: c.row.data.slice() }, box = boxOf(c), paper = medianGray(box), { width, height } = row;
   const column = cropBlack(c.row, 0, 0, c.left, height), columnPaper = medianGray(column);
-  const from = Math.max(0, c.left - 36), rows = Math.min(height, c.top + c.box.height) - c.top;
+  const from = Math.max(0, c.left - 36), rows = Math.min(height, c.top + c.high) - c.top;
   let most = 0, at = 0; // the printed line: the darkest of the last 36 columns
   for (let x = from; x < c.left; x++) {
     let dark = 0;
@@ -166,7 +171,7 @@ export function rowWithoutNumber(c: RowCut): GrayImage {
     row.data.fill(columnPaper, y * width + Math.min(cut, c.left), y * width + c.left);
     row.data.fill(paper, y * width + c.left, y * width + Math.min(width, c.right));
   }
-  const blank: GrayImage = { ...c.box, data: new Uint8Array(c.box.data.length).fill(paper) };
+  const blank: GrayImage = { ...box, data: new Uint8Array(box.data.length).fill(paper) };
   return stacked(blank, row, 728, 280, 144);
 }
 
@@ -174,4 +179,47 @@ export function rowWithoutNumber(c: RowCut): GrayImage {
 export function copyPicture(c: RowCut, whole: boolean): GrayImage {
   const { row, left, right, top } = c;
   return fit(cropBlack(row, whole ? 0 : Math.max(0, left - 170), Math.max(0, top - 6), right + 6, Math.min(row.height, row.height - top + 6)), 728, 280);
+}
+
+/**
+ * How far the one stroke in a number box leans, in degrees from upright, or
+ * null when the box holds anything else. For the cards where the volunteer drew
+ * "/" in every empty row, which the readers take for 1 (`slashes` in
+ * reader-rules.ts). The printed lines at the box's edges are not strokes.
+ */
+export function strokeLean(box: GrayImage): number | null {
+  const x0 = Math.trunc(0.13 * box.width), y0 = Math.trunc(0.17 * box.height);
+  const W = Math.trunc(0.9 * box.width) - x0, H = Math.trunc(0.87 * box.height) - y0;
+  if (W < 1 || H < 1) return null;
+  const a = cropBlack(box, x0, y0, x0 + W, y0 + H).data, sorted = a.slice().sort(), n = sorted.length;
+  const paper = (sorted[(n - 1) >> 1]! + sorted[n >> 1]!) / 2, dark = paper - Math.max(22, 0.35 * (paper - sorted[0]!));
+  const seen = new Uint8Array(n), pieces: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    if (seen[i] || !(a[i]! < dark)) continue;
+    const piece = [i]; seen[i] = 1;
+    for (let k = 0; k < piece.length; k++) {
+      const x = piece[k]! % W, y = Math.floor(piece[k]! / W);
+      for (let v = Math.max(0, y - 1); v < Math.min(H, y + 2); v++) for (let u = Math.max(0, x - 1); u < Math.min(W, x + 2); u++) {
+        const j = v * W + u;
+        if (!seen[j] && a[j]! < dark) { seen[j] = 1; piece.push(j); }
+      }
+    }
+    if (piece.length < 12) continue;
+    const xs = piece.map((j) => j % W), ys = piece.map((j) => Math.floor(j / W));
+    const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), foot = Math.max(...ys), w = right - left + 1, h = foot - top + 1;
+    if (h >= 0.85 * H && w < 0.08 * W && right < 0.25 * W) continue;            // the box's own left line
+    if (w >= 0.6 * W && h < 0.1 * H) continue;
+    if ((left === 0 || right === W - 1) && w < 0.12 * W) continue;               // the printed line at the side
+    if ((top === 0 || foot === H - 1) && h < 0.15 * H) continue;                 // the one above or below, or the next row's ink
+    pieces.push(piece);
+  }
+  const most = Math.max(0, ...pieces.map((p) => p.length)), big = pieces.filter((p) => p.length >= 0.3 * most);
+  if (big.length !== 1) return null;
+  const p = big[0]!, m = p.length;
+  let mx = 0, my = 0, xx = 0, yy = 0, xy = 0;
+  for (const j of p) { mx += (j % W) / m; my += Math.floor(j / W) / m; }
+  for (const j of p) { const x = (j % W) - mx, y = Math.floor(j / W) - my; xx += x * x; yy += y * y; xy += x * y; }
+  const mid = (xx + yy) / 2, off = Math.hypot((xx - yy) / 2, xy), long = mid + off, short = Math.max(0, mid - off);
+  if (long <= 0 || Math.sqrt(short / long) > 0.24) return null;
+  return Math.abs((Math.atan2(2 * xy, yy - xx) / 2) * (180 / Math.PI));
 }

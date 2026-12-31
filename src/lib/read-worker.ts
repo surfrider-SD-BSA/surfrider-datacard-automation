@@ -21,7 +21,7 @@ type Init = {
   maps: { front: CellMap; back: CellMap };
   digits: DigitModel | null;
 };
-type Page = { type: "page"; pageNumber: number; image: GrayImage };
+type Page = { type: "page"; pageNumber: number; image: GrayImage; rows: boolean };
 
 let refs: { targets: ReturnType<typeof referenceTargets>; maps: Init["maps"]; digits: DigitModel | null } | null = null;
 
@@ -45,7 +45,7 @@ self.onmessage = (e: MessageEvent<Init | Page>) => {
         bannerOverlap: registered.bannerOverlap,
         ruleOverlap: registered.ruleOverlap,
         cells: registered.trusted
-          ? cellsForSide(registered.image, msg.pageNumber, refs.maps[registered.side], registered.side, refs.digits)
+          ? cellsForSide(registered.image, msg.pageNumber, refs.maps[registered.side], registered.side, refs.digits, msg.rows)
           : [],
       },
     });
