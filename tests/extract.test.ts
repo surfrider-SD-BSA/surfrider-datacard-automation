@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { CellMap } from "../src/lib/cells";
 import { decodeModel, OVERSEGMENTED_CONFIDENCE } from "../src/lib/digits";
+import { WRITE_IN_ROWS } from "../src/lib/writeins";
 import { cellsForSide, viewRect } from "../src/lib/extract";
 import type { GrayImage } from "../src/lib/image";
 import { cutRow, rightColumnStart } from "../src/lib/reader-pictures";
@@ -45,14 +46,21 @@ describe("cells carry their own crop, not the page", () => {
     expect(rest).toEqual(found[0]); // nothing else about the box changes
   });
 
-  it("hands a box with only a faint stroke in it to the new readers, and to nobody else", () => {
-    const faint = { ...page, data: page.data.slice() }, cell = map.cells.find((c) => c.row !== row && c.column === "left")!;
-    const x = Math.round(cell.total.x + cell.total.width / 2), y0 = Math.round(cell.total.y + cell.total.height / 2);
-    for (let y = y0; y < y0 + 6; y++) for (let dx = 0; dx < 2; dx++) faint.data[y * page.width + x + dx] = 200; // too short and pale to be found
-    expect(cellsForSide(faint, 7, map, "front").map((c) => c.row)).toEqual([row]);
-    const more = cellsForSide(faint, 7, map, "front", null, true);
-    expect(more.map((c) => [c.row, c.unfound ?? false, c.hasValue])).toEqual([[row, false, true], [cell.row, true, false]]);
-    expect(more[1]!.rowCut).toEqual(cutRow(faint, cell, rightColumnStart(map.cells)));
+  it("hands a box written in light pencil, and the write-in rows, to the new readers and to nobody else", () => {
+    const light = { ...page, data: page.data.slice() }, cell = map.cells.find((c) => c.row !== row && c.column === "left" && !WRITE_IN_ROWS.has(c.row))!;
+    const x = Math.round(cell.total.x + cell.total.width / 2), y0 = Math.round(cell.total.y + cell.total.height / 4), paper = page.data[y0 * page.width + x]!;
+    const stroke = (grey: number, tall: number) => { for (let y = y0; y < y0 + tall; y++) for (let dx = 0; dx < 3; dx++) light.data[y * page.width + x + dx] = grey; };
+    const handed = () => cellsForSide(light, 7, map, "front", null, true).filter((c) => c.unfound).map((c) => c.row);
+    const writeIns = map.cells.map((c) => c.row).filter((r) => WRITE_IN_ROWS.has(r));
+    expect(handed()).toEqual(writeIns);
+    stroke(paper - 20, 3); // a speck
+    expect(handed()).toEqual(writeIns);
+    stroke(paper - 20, Math.round(cell.total.height / 2)); // a 1
+    expect(handed().sort()).toEqual([...writeIns, cell.row].sort());
+    expect(cellsForSide(light, 7, map, "front").map((c) => c.row)).toEqual([row]);
+    const found = cellsForSide(light, 7, map, "front", null, true).find((c) => c.row === cell.row)!;
+    expect(found.hasValue).toBe(false);
+    expect(found.rowCut).toEqual(cutRow(light, cell, rightColumnStart(map.cells)));
   });
 
   it("keeps a crop far smaller than the page", () => {

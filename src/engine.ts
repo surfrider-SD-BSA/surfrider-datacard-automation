@@ -726,9 +726,16 @@ function handReads(params: { reader: Reader | "tallycount" | "copy" | "copyrow";
   return { ok: true };
 }
 
-/** The boxes the first two readers do not settle: the other eight read them. */
+/**
+ * After the first two readers: the boxes they do not settle, which the other
+ * eight read, and those the tallies are counted and the writing copied of. That
+ * is every box but the rows the app itself found nothing in and both readers are
+ * sure are empty.
+ */
 function handUnsettled() {
-  return { boxes: [...state.handBoxes.values()].filter((b) => !settled(b)).map((b) => [Number(b.card), b.row]) };
+  const all = [...state.handBoxes.values()], at = (b: ReadBox) => [Number(b.card), b.row];
+  const empty = (b: ReadBox) => settled(b) && b.reads.count![0] === 0 && findCell(Number(b.card), b.row)!.unfound;
+  return { boxes: all.filter((b) => !settled(b)).map(at), check: all.filter((b) => !empty(b)).map(at) };
 }
 
 /**

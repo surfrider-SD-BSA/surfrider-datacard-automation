@@ -33,7 +33,7 @@ enum HandReaders {
         Pass(reader: "clean2", picture: "row", addOns: ["clean": 0.5, "crowdf": 0.5]),
         Pass(reader: "count", picture: "tallies", addOns: ["count": 1]),
     ]
-    /// These read the other boxes, about a quarter of them.
+    /// These read the other boxes, about one in six.
     static let rest = [
         Pass(reader: "more", picture: "tallies", addOns: ["more": 1]),
         Pass(reader: "marks", picture: "tallies", addOns: ["marks": 1]),
@@ -44,7 +44,7 @@ enum HandReaders {
         Pass(reader: "soup4", picture: "row", addOns: ["full": 1 / 3, "hard": 1 / 3, "crowd": 1 / 3]),
         Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1]),
     ]
-    /// Every box again: the tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
+    /// Every box again but the sure empty ones: the tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
     static let checks = [
         Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1]),
         Pass(reader: "copy", picture: "copy", addOns: [:], most: 24),
@@ -174,6 +174,7 @@ final class OnScreen {
 // MARK: - Over a whole scan
 
 struct HandBoxes: Decodable { let boxes: [[Int]] }
+struct HandUnsettled: Decodable { let boxes: [[Int]], check: [[Int]] }
 struct HandPictures: Decodable { let width: Int, height: Int, gray: String }
 struct HandCards: Decodable {
     let cards: [ScanCard]
@@ -197,9 +198,8 @@ extension Engine {
         let began = Date()
         await OnScreen.shared.wait()
         let reader = try await Task.detached(priority: .userInitiated) { try HandReader() }.value
-        // Work done and to do, in readings. How many boxes need the other readers is not known at first: a quarter, usually.
-        var done = 0, others = all.boxes.count / 4
-        let whole = HandReaders.first.count + HandReaders.checks.count
+        // Work done and to do, in readings. How many boxes need the other readers and the checks is not known at first: usually one in six, and half.
+        var done = 0, others = all.boxes.count / 6, checked = all.boxes.count / 2
         func run(_ passes: [HandReaders.Pass], over boxes: [[Int]]) async throws {
             guard !boxes.isEmpty else { return }
             for pass in passes {
@@ -212,15 +212,16 @@ extension Engine {
                     let reads: [[Any]] = zip(part, answers).map { [$0[0], $0[1], $1.text, $1.sure] }
                     let _: EngineAck = try await call("handReads", params: ["reader": pass.reader, "reads": reads] as [String: Any])
                     done += part.count
-                    readersProgress(done, of: all.boxes.count * whole + others * HandReaders.rest.count, stage: "hand")
+                    readersProgress(done, of: all.boxes.count * HandReaders.first.count + others * HandReaders.rest.count + checked * HandReaders.checks.count, stage: "hand")
                 }
             }
         }
         try await run(HandReaders.first, over: all.boxes)
-        let unsettled: HandBoxes = try await call("handUnsettled", params: [String: String]())
+        let unsettled: HandUnsettled = try await call("handUnsettled", params: [String: String]())
         others = unsettled.boxes.count
+        checked = unsettled.check.count
         try await run(HandReaders.rest, over: unsettled.boxes)
-        try await run(HandReaders.checks, over: all.boxes)
+        try await run(HandReaders.checks, over: unsettled.check)
         #if DEBUG
         // What every reader said about every box, for checking the app against the tests.
         let finished: HandCards = try await call("handFinish", params: ["detail": true])

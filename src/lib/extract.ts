@@ -15,6 +15,7 @@ import { boxMarked, cropGray, marksIn, stripMarked, tallestMark } from "./marks"
 import { countBoxTally, countTally, salvageCount, TWO_UPRIGHTS } from "./tally";
 import type { CardPages, PageForPairing } from "./register";
 import { RECONCILE_DEFAULTS } from "./reading";
+import { tallestPenMark } from "./light-ink";
 import { cutRow, rightColumnStart, type RowCut } from "./reader-pictures";
 import { itemForRow, type CardSide } from "./taxonomy";
 import { WRITE_IN_ROWS, writeInRegion } from "./writeins";
@@ -493,19 +494,17 @@ function countStrip(image: GrayImage, tally: Rect) {
 const TWO_READERS = { far: 5, agreed: 0.9 };
 
 /**
- * How much of a box, inside its printed lines, is clearly darker than its
- * paper. On four cleanups of 2026 the shape tests left 7 of 429 boxes with
- * writing in them out, all faint 1s and tallies: with `keepRows` whatever is
- * over `SOME_INK` goes to the new readers, who tell a number from a speck.
+ * Whether the new readers should look at a row the tests above found nothing
+ * in: there is a mark in its box or its tally column, however light, or it is an
+ * "Other" row, where people write past both ("towel 1").
  */
-function inkOverPaper(image: GrayImage, r: Rect): number {
-  const x0 = Math.round(r.x + 6), x1 = Math.round(r.x + r.width - 6), y0 = Math.round(r.y + 5), y1 = Math.round(r.y + r.height - 5);
-  const inside = cropGray(image, { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }).data, paper = inside.slice().sort()[inside.length >> 1]!;
-  let dark = 0;
-  for (const v of inside) if (v < paper - 35) dark++;
-  return inside.length ? dark / inside.length : 0;
+function maybeWritten(cut: RowCut, row: number): boolean {
+  if (WRITE_IN_ROWS.has(row)) return true;
+  const y = cut.top + 4, height = cut.high - 8;
+  return [[cut.left + 5, cut.right - 5], [cut.tallies[0] + 4, cut.left - 6]].some(([from, to]) =>
+    tallestPenMark(cropGray(cut.row, { x: from!, y, width: to! - from!, height })) >= PEN_MARK);
 }
-const SOME_INK = { box: 0.002, tally: 0.005 };
+const PEN_MARK = 0.2;
 
 export function cellsForSide(
   image: GrayImage,
@@ -773,18 +772,18 @@ export function cellsForSide(
     for (const cell of map.cells) {
       const item = itemForRow(cell.row);
       if (!item || found.has(cell.row) || excluded(map, cell.total)) continue;
-      const ink = inkOverPaper(image, cell.total), tallyInk = inkOverPaper(image, cell.tally);
-      if (ink <= SOME_INK.box && tallyInk <= SOME_INK.tally) continue;
+      const rowCut = cutRow(image, cell, rightStart);
+      if (!maybeWritten(rowCut, cell.row)) continue;
       const region = cropRegion(cell.total, cell.tally, image), rect = rebase(cell.total, region), tallyRect = rebase(cell.tally, region);
       const top = Math.min(rect.y, tallyRect.y);
       out.push({
-        row: cell.row, itemName: item.name, section: item.section, side, ink, tallyInk, hasValue: false, tallyOnly: false,
+        row: cell.row, itemName: item.name, section: item.section, side, ink: 0, tallyInk: 0, hasValue: false, tallyOnly: false,
         digitValue: null, digitConfidence: 0, tallyCount: null, tallyConfidence: 0,
         rect, tallyRect,
         contextRect: { x: tallyRect.x, y: top - 2, width: rect.x + rect.width - tallyRect.x, height: Math.max(rect.height, tallyRect.height) + 4 },
         image: cropGray(image, region),
         ...(WRITE_IN_ROWS.has(cell.row) ? { writeIn: cropGray(image, writeInRegion(cell.total, cell.tally, image)) } : {}),
-        rowCut: cutRow(image, cell, rightStart),
+        rowCut,
         unfound: true, pageNumber,
       });
     }
