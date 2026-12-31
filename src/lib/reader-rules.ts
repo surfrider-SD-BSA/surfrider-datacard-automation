@@ -37,6 +37,9 @@ export interface ReadBox {
    * 74 of 740 wrong where the vote had 105 (31 December 2026).
    */
   faint?: boolean;
+  /** How many things the words in a write-in row come to ("tape 2, a cup" is 3), and how many are named (2). */
+  things?: number;
+  named?: number;
 }
 export type Why = "sum or note" | "word" | "a digit in front" | "one with tallies" | "tallies do not fit" | "100 not in the copy" | "copy is shorter" | "readers disagree" | "tally or mark";
 /** `sure`: how much of the readers' belief is on the number, 0 to 1. */
@@ -193,19 +196,33 @@ function digitInFront(b: ReadBox, ours: number): boolean {
   });
 }
 
+/**
+ * On light pencil two readers are asked, and above this they give two different
+ * numbers. It was 0.6, which let boxes go by that they were split on evenly: on
+ * the 13 cleanups 0.45 shows 4 more boxes a cleanup and leaves 45 wrong after a
+ * person instead of 55 (31 December 2026).
+ */
+const FAINT_DOUBT = 0.45;
+
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
   const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
   let always = 0;
   boxes.forEach((b, i) => {
+    if (values[i] === 0 && b.things) { // "paint roller" and no number: the sheets count one of each thing
+      out[i] = { value: b.things, why: "word", sure: 0 };
+      always++;
+      return;
+    }
     if (empty(b)) return;
-    const v = values[i]!, sign = mustSee(b, v);
+    // "Duct tape 1, confetti 100" was read as 1: several things in one row are a sum.
+    const v = values[i]!, sign = v > 0 && (b.named ?? 0) > 1 ? "sum or note" : mustSee(b, v);
     if (sign) { out[i]!.why = sign; always++; return; }
     if (settled(b)) return;
     if (b.faint) {
       const d = doubt(b, FIRST, v);
-      if (d > 0.6) out[i]!.why = "readers disagree";
+      if (d > FAINT_DOUBT) out[i]!.why = "readers disagree";
       else if (d > 0.01) line.push({ i, doubt: d });
       return;
     }

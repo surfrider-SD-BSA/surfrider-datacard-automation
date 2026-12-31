@@ -114,4 +114,15 @@ describe("what a person looks at", () => {
     expect(out.map((x) => x.why === "tally or mark")).toEqual([...marks.map((_, i) => i < MOST_SHOWN - 5), ...notes.map(() => false), false]);
     expect(out.at(-1)!.why).toBe("readers disagree");
   });
+
+  it("shows a write-in row that names several things, or names one without a number, within the limit", () => {
+    const b = (v: number, more: Partial<ReadBox>): ReadBox => ({ card: "1", row: 110, reads: { clean2: [v, 0.999], count: [v, 0.999] }, tally: null, copy: "", rowCopy: "", writeIn: true, faint: true, ...more });
+    expect(readCleanup([b(1, { things: 101, named: 2 })])[0]).toMatchObject({ value: 1, why: "sum or note" });
+    expect(readCleanup([b(1, { things: 1, named: 1 })])[0]).toMatchObject({ value: 1, why: null });
+    expect(readCleanup([b(0, { things: 2, named: 2 })])[0]).toMatchObject({ value: 2, why: "word" });
+    expect(readCleanup([b(0, {})])[0]).toMatchObject({ value: 0, why: null });
+    const words = Array.from({ length: MOST_SHOWN }, () => b(0, { things: 1, named: 1 })), tally = { ...b(5, {}), copy: "5", reads: { clean2: [5, 0.9], count: [5, 0.9] } } as ReadBox;
+    expect(readCleanup([tally])[0]!.why).toBe("tally or mark");
+    expect(readCleanup([...words, tally]).at(-1)!.why).toBe(null);
+  });
 });

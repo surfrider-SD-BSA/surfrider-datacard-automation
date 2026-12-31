@@ -779,14 +779,13 @@ function handFinish(params: { detail?: boolean }) {
     ...linesDown(ones.map((o) => ({ ...o, through: pictures.strokeThrough(o.cut) }))),
   ]);
   for (const b of boxes) b.slash = nothing.has(`${sideOf(b)}:${b.row}`);
-  const answers = readCleanup(boxes);
-  boxes.forEach((b, i) => {
-    // "paint roller" and no number: the sheets count one of each thing. A person looks, as at every note.
+  for (const b of boxes) {
     // Light pencil the phone's text reader misses ("champagne top") is often in the copy of the row.
-    const text = state.written.get(`${b.card}:${b.row}`) || (WRITE_IN_ROWS.has(b.row) ? cleanWriteIn(b.rowCopy.split("\n")) : "");
-    const things = answers[i]!.value === 0 ? thingsIn(text) : 0;
-    if (things > 0) answers[i] = { value: things, why: "word", sure: 0 };
-  });
+    const text = state.written.get(`${b.card}:${b.row}`) ?? "";
+    b.named = writeInItems(text, null).length;
+    b.things = thingsIn(text || (WRITE_IN_ROWS.has(b.row) ? cleanWriteIn(b.rowCopy.split("\n")) : ""));
+  }
+  const answers = readCleanup(boxes);
   state.hand = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, answers[i]!]));
   for (const card of state.cards) {
     for (const cell of card.cells) {
