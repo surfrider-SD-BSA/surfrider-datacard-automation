@@ -52,6 +52,23 @@ Swift asks for one cell picture at a time by card and row.
 fetches `/__inbox/<token>`. Base64 through `evaluateJavaScript` would be the
 whole scan as a JavaScript string literal, parsed by JavaScriptCore, on a phone.
 
+## The handwriting readers
+
+The one part of the reading that is not JavaScript: a model of 2.2 GB (GLM-OCR)
+with nine small add-ons trained on the chapter's cards, run with Apple's MLX by
+`CardReader/`. Swift only runs them (`Tally/HandReaders.swift`). The pictures they
+look at come from `src/lib/reader-pictures.ts` and what their answers come to, and
+who looks at which box, from `src/lib/reader-rules.ts`; both give the same bytes
+and the same answers as the Python the readers were scored with. The engine's
+methods for it are `handStart`, `handPictures`, `handReads`, `handUnsettled` and
+`handFinish`.
+
+They need iOS 17, the "increased memory limit" entitlement, about 3.3 GB of memory
+free, and their files (`SurfriderDataCards/readers/README.md`). Without the files or
+the memory the app reads with the older readers. They stop while the app is not on
+the screen, because iOS closes an app that uses the graphics chip in the background.
+MLX does not run in the simulator: `HAND=1 scripts/app-check/ios.sh` has the Mac read.
+
 ## What the shell still adds
 
 **Its own origin.** The page fetches the reference card, the cell maps and the

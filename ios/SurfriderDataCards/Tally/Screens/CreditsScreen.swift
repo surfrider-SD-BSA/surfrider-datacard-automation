@@ -3,9 +3,8 @@
 //
 //  Reached from the version line on the first screen. Every entry here is a
 //  condition of a licence, so an entry comes out only when what it credits
-//  does: the handwriting readers (Microsoft TrOCR, MIT), the rainfall numbers
-//  two of them practised on (Rainfall Rescue, CC BY 4.0), and the runtime that
-//  runs them (ONNX Runtime, MIT).
+//  does: the handwriting readers (GLM-OCR, MIT) and what runs them (MLX, MIT),
+//  and the ones older phones use (Microsoft TrOCR, ONNX Runtime, both MIT).
 //
 
 import SwiftUI
@@ -23,20 +22,26 @@ struct CreditsScreen: View {
 
     private let credits = [
         Credit(
+            name: "GLM-OCR",
+            what: "The handwriting readers are Z.ai's GLM-OCR, trained further on the chapter's own cards.",
+            licence: "MIT License. Copyright (c) Z.ai.",
+            link: "https://huggingface.co/zai-org/GLM-OCR"
+        ),
+        Credit(
+            name: "MLX",
+            what: "Runs them on this phone. The code that reads with GLM-OCR follows the one in MLX Swift LM.",
+            licence: "MIT License. Copyright (c) 2023 ml-explore. Copyright (c) 2024 ml-explore.",
+            link: "https://github.com/ml-explore/mlx-swift"
+        ),
+        Credit(
             name: "TrOCR",
-            what: "The handwriting readers start from Microsoft's TrOCR models (small, base and large, handwritten) and were then trained further on the chapter's own cards.",
+            what: "On a phone without the memory for GLM-OCR, the readers are Microsoft's TrOCR models, trained further on the chapter's own cards.",
             licence: "MIT License. Copyright (c) Microsoft Corporation.",
             link: "https://github.com/microsoft/unilm/tree/master/trocr"
         ),
         Credit(
-            name: "Rainfall Rescue",
-            what: "Two of the readers practised on handwritten rainfall numbers transcribed by the Rainfall Rescue volunteers (Hawkins et al.).",
-            licence: "Creative Commons Attribution 4.0 (CC BY 4.0).",
-            link: "https://zenodo.org/records/5770390"
-        ),
-        Credit(
             name: "ONNX Runtime",
-            what: "Runs the readers on this phone.",
+            what: "Runs those.",
             licence: "MIT License. Copyright (c) Microsoft Corporation.",
             link: "https://github.com/microsoft/onnxruntime"
         ),
