@@ -43,4 +43,10 @@ describe("generated cell maps", () => {
       }
     }
   });
+
+  it("has the write-in rows at their full height, down to the printed line below", () => {
+    // 29 to 42 high on the back of the card, they cut a 2 in half (read as 9) and the words above it.
+    const back = load("back").cells;
+    for (const row of [69, 82, 94, 100, 105, 110]) expect(back.find((c) => c.row === row)!.total.height).toBeGreaterThanOrEqual(58);
+  });
 });
