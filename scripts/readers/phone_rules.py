@@ -1,0 +1,188 @@
+"""The phone's whole answer for one cleanup, in one place: from what the readers say to the number and whether a person looks. Nothing older is used (now8.py's list still leans on the vote of 24 Dec).
+This file is what the app's TypeScript is tested against. A box is a dict:
+  reads  {reader: (number, sureness)}: always clean2 and count; the other eight only when those two do not settle it
+  tally  (number, sureness) read with the written number covered, in EVERY box (without it on settled boxes one mistake gets past the person: oceanbeach-9.06:3:18)
+  copy, row   what the untuned reader copies from the box and from the whole row ('' when not read)
+  writein     the row is a write-in row; slash = the card has "/" in every empty row and this is one of them (0)
+"""
+
+import re
+
+import odd
+
+VOTE = ("more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2")
+DOUBT = ("marks", "full", "hard", "bigrow", "soup", "crowd", "soup4")
+TALLY = ("more", "count", "marks", "full", "hard", "bigrow", "soup")
+SURE, CAP = 0.995, 50
+FAINT_SHOW, FAINT_LINE = 0.45, 0.01
+
+
+def number(s):
+    s = str(s or "").strip()
+    return int(s) if re.fullmatch(r"\d{1,4}", s) else 0
+
+
+digits_only = lambda t: (
+    re.fullmatch(r"[0-9]+", t) is not None
+)  # not a circled 6: the app sees it the same way
+
+
+def settled(b):
+    (a, x), (c, y) = b["reads"]["clean2"], b["reads"]["count"]
+    return a == c and min(x, y) >= SURE
+
+
+def vote(r):
+    def top(who):
+        s = {}
+        for n in who:
+            s[r[n][0]] = s.get(r[n][0], 0) + max(r[n][1], 0.01)
+        return max(s, key=lambda v: (s[v], -v))
+
+    best = top(VOTE)
+    small = [n for n in VOTE if r[n][0] < 1000]
+    return top(small) if best >= 1000 and small else best  # 1,000 or more is never believed
+
+
+def answer(b):
+    if b.get("slash"):
+        return 0
+    r = b["reads"]
+    if settled(b) or b.get("faint"):
+        return r[
+            "clean2"
+        ][
+            0
+        ]  # faint: no dark number in the box. Six of the eight were never taught such rows and call them empty (light-rule.py, 31 Dec)
+    u = vote(r)
+    m, sure = r["marks"]
+    if sure >= 0.95 and m < u and (m == 0 or str(u).endswith(str(m))):
+        u = m  # the marks reader is sure the box is empty, or that there is no such digit in front
+    c = (b.get("tally") or (0, 0))[0]
+    return c if c > 0 and c != u and sum(r[n][0] == c for n in TALLY) >= 3 else u
+
+
+def share(r, who, ours):
+    return sum(1 - r[n][1] if r[n][0] == ours else max(r[n][1], 0.5) for n in who) / len(who)
+
+
+MD = re.compile(r"```(?:markdown)?|\\[a-z]+|[{}$]")
+
+
+def word(t):
+    t = MD.sub(" ", t)
+    if re.search(r"[√✓✔☑]", t) or t.strip() in ("V", "v"):
+        return True
+    return any(
+        not re.fullmatch(r"[IiLlTtHhMmWwNnUuVvOoSsZz]+", w) for w in re.findall(r"[A-Za-z]{3,}", t)
+    ) or bool(re.search(r"\d\s*[A-Za-z]{3,}", t))
+
+
+def strokes(t, ours):
+    t = t.replace("```markdown", "").replace("```", "").strip()
+    if ours < 2 or re.search(r"[02-9]", t) or re.sub(r"[\s|/\\lI1\-_.,()#H]", "", t):
+        return False
+    return not (digits_only(t) and int(t) == ours)
+
+
+def always(b, o):
+    t, r = odd.clean(b["copy"]), odd.clean(b["row"])
+    c, cc = b.get("tally") or (0, 0)
+    digits = re.sub(r"\D", "", t)
+    s = str(o)
+    if odd.box(t) or "plus" in odd.row(r):
+        return "sum or note"
+    if word(b["copy"]) and not b["writein"]:
+        return "word"
+    if o > 0 and digits_only(t) and len(t) == len(s) + 1 and t.endswith(s) and t[0] != "1":
+        return "a digit in front"
+    if o == 1 and c >= 5 and c != 6 and cc >= 0.9:
+        return "one with tallies"
+    if 5 <= c <= 15 and o > 0 and c not in (o, o + 5) and cc >= 0.99:
+        return "tallies do not fit"
+    if o >= 100 and len(digits) <= 1:
+        return "100 not in the copy"
+    if (digits_only(t) and len(s) > len(t)) or t.upper() in ("X", "XX"):
+        return "copy is shorter"
+
+
+def tallyish(b, o):
+    t, r = odd.clean(b["copy"]), odd.clean(b["row"])
+    c, cc = b.get("tally") or (0, 0)
+    digits = re.sub(r"\D", "", t)
+    plain = re.sub(r"`+(markdown)?", "", t).strip()
+    after = re.sub(r"(?is)^.*?write[- ]?in\)?\s*:?", "", r) if b["writein"] else ""
+    return bool(
+        strokes(t, o)
+        or not digits
+        or re.search("[A-Za-z]{2,}", after)
+        or (o == 0 and c >= 2 and cc >= 0.9)
+        or (o > 0 and c > 0 and c != o and cc >= 0.99)
+        or (o > 1 and "11" in t and len(digits) >= 3 and digits != s_(o))
+        or (o > 0 and re.search(r"[^\d\s.,|/\\\-_`()IlOo]", plain))
+        or re.search(r"[\[\(].*[\]\)]", t)
+    )
+
+
+s_ = str
+
+
+def mark(b, o):
+    t = odd.clean(b["copy"])
+    digits = re.sub(r"\D", "", t)
+    return bool(
+        re.fullmatch(r"\d{1,2}\s*\.\s*", t)
+        or len(digits) >= len(str(o)) + 2
+        or (o in (11, 111) and set(digits) == {"1"})
+        or (o == 0 and re.search("[1-9]", t))
+        or (o == 1 and re.fullmatch(r"[1Il|/\\'.\-]", t.strip()))
+    )
+
+
+def in_front(b, ours):
+    """A reader is sure of our number with one more digit before it: "~10" is read 210. Not a 1: that is how a stroke of the tally reads."""
+    s = str(ours)
+    return ours > 0 and any(
+        len(str(v)) == len(s) + 1 and str(v).endswith(s) and str(v)[0] != "1" and c >= 0.9
+        for v, c in b["reads"].values()
+    )
+
+
+def cleanup(boxes):
+    """boxes: {(card, row): box}. Returns {key: number}, {key: why a person looks}."""
+    o = {k: answer(b) for k, b in boxes.items()}
+    why, line = {}, []
+    for k, b in boxes.items():
+        if o[k] == 0 and b.get("things"):
+            o[k] = b["things"]
+            why[k] = "word"
+            continue  # "paint roller" and no number: one of each thing
+        w = (
+            "sum or note"
+            if b.get("listed", 0) > 1 and o[k] > 0 and not b["slash"]
+            else always(b, o[k])
+        )  # "duct tape 1, confetti 100" is a sum
+        if w:
+            why[k] = w
+            continue
+        if settled(b):
+            continue
+        if b.get("faint"):
+            d = share(b["reads"], ("clean2", "count"), o[k])
+            if d > FAINT_SHOW:
+                why[k] = "readers disagree"
+            elif d > FAINT_LINE:
+                line.append((d, k))
+            continue
+        d = share(b["reads"], DOUBT, o[k])
+        if d > 0.2 or in_front(b, o[k]):
+            why[k] = (
+                "readers disagree"  # shown even past the limit, but still takes one of the places below
+            )
+        two = o[k] >= 10 and any(o.get((k[0], k[1] + s)) == o[k] for s in (-1, 1))
+        if (tallyish(b, o[k]) and d > 0.005) or ((mark(b, o[k]) or two) and d > 0.02):
+            line.append((share(b["reads"], VOTE, o[k]), k))
+    room = max(0, CAP - sum(w != "readers disagree" for w in why.values()))
+    for _, k in sorted(line, key=lambda x: -x[0])[:room]:
+        why.setdefault(k, "tally or mark")
+    return o, why

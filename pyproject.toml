@@ -19,6 +19,11 @@ select = [
     "PTH", # prefer pathlib
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# The training programs are kept as they ran when the shipped readers were made:
+# laid out by the formatter, but not rewritten for style.
+"scripts/readers/*.py" = ["E402", "E501", "E731", "E741", "B007", "B023", "PTH105", "SIM300"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

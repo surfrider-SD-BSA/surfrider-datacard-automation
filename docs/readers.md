@@ -47,6 +47,20 @@ Retraining is a new roll of the dice: two random starts held out on the same sca
 
 Without them the app builds and runs as it did before #163: Apple is the only second opinion and our number is filled in.
 
+## Training the GLM-OCR readers (December 2026)
+
+The readers in `readers/glm` are GLM-OCR plus small add-ons (LoRA) trained on the chapter's cards. The programs are in `scripts/readers/`, set by environment variables; the cards, lessons and trained readers are not in git (`out/`).
+
+- `train_vlm.py`: trains one reader and reads the cleanups held out of its training. `FOLDS=4 --half 0` holds out about a quarter of the boxes. It saves every 15 minutes, and the same command goes on from there after a shutdown. `SMOKE=3` runs the whole job in miniature.
+- `tally_steps.py`: its lessons of crowded tallies.
+- `glm_soup.py`: averages several readers into one.
+- `read_new.py`, `read_big.py`: read the other two test sets with a trained reader.
+- `phone_rules.py` (with `odd.py`): from what the readers say to the number, and whether a person looks. `src/lib/reader-rules.ts` is the same rules in the app.
+
+Never test a reader on a cleanup it was trained on. `python ios/pack-readers.py` then puts the readers in the app.
+
+Long trainings run from a job list, one after another: `scripts/queue.mjs` for a Windows PC (`queue-runner.ps1` runs there; `pause`, `go` and `eta` work from the Mac) and `scripts/mac-queue.sh` for a Mac. Which PC is in `.worker/windows.json`, see the top of `scripts/lib/windows.mjs`.
+
 ## Things to know
 
 - **Time**: no limit since 21 October 2026 (the owner's call: accuracy first, keep it running). TrOCR-base reads about 4 boxes a second on an M-series Mac; 3.15.25 Imperial Beach (52 pages, 394 written boxes) read in 3 min 12 s in the simulator. Not yet timed on a real iPhone. The reading screen counts the boxes, so a long scan never looks stuck.
