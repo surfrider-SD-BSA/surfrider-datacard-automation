@@ -3,8 +3,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { CellMap } from "../src/lib/cells";
 import { decodeModel, OVERSEGMENTED_CONFIDENCE } from "../src/lib/digits";
+import { WRITE_IN_ROWS } from "../src/lib/writeins";
 import { cellsForSide, viewRect } from "../src/lib/extract";
 import type { GrayImage } from "../src/lib/image";
+import { cutRow, rightColumnStart } from "../src/lib/reader-pictures";
 import { isAutoAccepted, prefillFor } from "../src/lib/prefill";
 
 const map: CellMap = JSON.parse(
@@ -33,6 +35,57 @@ describe("cells carry their own crop, not the page", () => {
 
   it("finds the cell that was written in, and only that one", () => {
     expect(found.map((c) => c.row)).toEqual([row]);
+  });
+
+  it("keeps the whole row for the new readers only when asked, the same as cut from the page", () => {
+    expect(found[0]!.rowCut).toBeUndefined();
+    const [kept] = cellsForSide(page, 7, map, "front", null, true);
+    const cell = map.cells.find((c) => c.row === row)!;
+    expect(kept!.rowCut).toEqual(cutRow(page, cell, rightColumnStart(map.cells)));
+    const { rowCut, ...rest } = kept!;
+    expect(rest).toEqual(found[0]); // nothing else about the box changes
+  });
+
+  it("hands a box written in light pencil, and the write-in rows, to the new readers and to nobody else", () => {
+    const light = { ...page, data: page.data.slice() }, cell = map.cells.find((c) => c.row !== row && c.column === "left" && !WRITE_IN_ROWS.has(c.row))!;
+    const x = Math.round(cell.total.x + cell.total.width / 2), y0 = Math.round(cell.total.y + cell.total.height / 4), paper = page.data[y0 * page.width + x]!;
+    const stroke = (grey: number, tall: number) => { for (let y = y0; y < y0 + tall; y++) for (let dx = 0; dx < 3; dx++) light.data[y * page.width + x + dx] = grey; };
+    const handed = () => cellsForSide(light, 7, map, "front", null, true).filter((c) => c.unfound).map((c) => c.row);
+    const writeIns = map.cells.map((c) => c.row).filter((r) => WRITE_IN_ROWS.has(r));
+    expect(handed()).toEqual(writeIns);
+    stroke(paper - 20, 3); // a speck
+    expect(handed()).toEqual(writeIns);
+    stroke(paper - 20, Math.round(cell.total.height / 2)); // a 1
+    expect(handed().sort()).toEqual([...writeIns, cell.row].sort());
+    expect(cellsForSide(light, 7, map, "front").map((c) => c.row)).toEqual([row]);
+    const found = cellsForSide(light, 7, map, "front", null, true).find((c) => c.row === cell.row)!;
+    expect(found.hasValue).toBe(false);
+    expect(found.rowCut).toEqual(cutRow(light, cell, rightColumnStart(map.cells)));
+  });
+
+  it("finds a tally against the printed name, and not the name itself", () => {
+    const cell = map.cells.find((c) => c.row !== row && c.column === "left" && !WRITE_IN_ROWS.has(c.row))!, blank = { ...page, data: new Uint8Array(page.data.length).fill(248) };
+    const down = (g: GrayImage, x: number, y0: number, y1: number, grey: number) => { for (let y = y0; y < y1; y++) for (let dx = 0; dx < 3; dx++) g.data[y * g.width + x + dx] = grey; };
+    const end = Math.round(cell.tally.x), top = Math.round(cell.total.y + cell.total.height * 0.3), foot = Math.round(cell.total.y + cell.total.height * 0.7);
+    for (const x of [end - 60, end - 48, end - 36, end - 24]) down(blank, x, top, foot, 30); // the name
+    const scan = { ...blank, data: page.data.slice() };
+    for (const x of [end - 60, end - 48, end - 36, end - 24]) down(scan, x + 3, top + 2, foot + 2, 60); // a little off, as scans are
+    const handed = () => cellsForSide(scan, 7, map, "front", null, true, blank).some((c) => c.row === cell.row);
+    expect(handed()).toBe(false);
+    down(scan, end - 12, top - 3, foot + 3, 215);
+    expect(handed()).toBe(true);
+    expect(cellsForSide(scan, 7, map, "front", null, true).some((c) => c.row === cell.row)).toBe(false); // without the blank card nobody looks there
+  });
+
+  it("finds a 1 drawn right on the box's own line, and not the line itself", () => {
+    const cell = map.cells.find((c) => c.row !== row && c.column === "left" && !WRITE_IN_ROWS.has(c.row))!, scan = { ...page, data: page.data.slice() };
+    const x = Math.round(cell.total.x), { y, height } = cell.total;
+    const down = (y0: number, y1: number, grey: number) => { for (let v = Math.round(y0); v < y1; v++) for (let dx = -1; dx < 3; dx++) scan.data[v * scan.width + x + dx] = grey; };
+    const handed = () => cellsForSide(scan, 7, map, "front", null, true).some((c) => c.row === cell.row);
+    down(y - height, y + 2 * height, 205); // the printed line, on through the rows above and below
+    expect(handed()).toBe(false);
+    down(y + height * 0.2, y + height * 0.8, 130);
+    expect(handed()).toBe(true);
   });
 
   it("keeps a crop far smaller than the page", () => {

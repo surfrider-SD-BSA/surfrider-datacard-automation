@@ -15,6 +15,8 @@ import { boxMarked, cropGray, marksIn, stripMarked, tallestMark } from "./marks"
 import { countBoxTally, countTally, salvageCount, TWO_UPRIGHTS } from "./tally";
 import type { CardPages, PageForPairing } from "./register";
 import { RECONCILE_DEFAULTS } from "./reading";
+import { markOnLine, printedOn, ROOM, tallestPenMark } from "./light-ink";
+import { cutRow, rightColumnStart, type RowCut } from "./reader-pictures";
 import { itemForRow, type CardSide } from "./taxonomy";
 import { WRITE_IN_ROWS, writeInRegion } from "./writeins";
 
@@ -116,6 +118,18 @@ export interface ExtractedCell {
    * were (lib/writeins.ts). Read by the phone's text reader.
    */
   writeIn?: GrayImage;
+  /**
+   * The whole row at full size, for the new readers (lib/reader-pictures.ts).
+   * Cut here because the page is let go once its cells are out. About 200 KB
+   * each, so only kept when asked for.
+   */
+  rowCut?: RowCut;
+  /**
+   * With `keepRows` only: there is some ink here, but none of the tests above
+   * found writing in it. The new readers say whether it is a number
+   * (`handFinish` in engine.ts); nobody else is offered it.
+   */
+  unfound?: boolean;
   pageNumber: number;
 }
 
@@ -479,6 +493,40 @@ function countStrip(image: GrayImage, tally: Rect) {
  */
 const TWO_READERS = { far: 5, agreed: 0.9 };
 
+/**
+ * Whether the new readers should look at a row the tests above found nothing
+ * in: there is a mark in its box or its tally column, however light, or it is an
+ * "Other" row, where people write past both ("towel 1").
+ */
+function maybeWritten(cut: RowCut, row: number): boolean {
+  if (WRITE_IN_ROWS.has(row)) return true;
+  const y = cut.top + 4, height = cut.high - 8;
+  return [[cut.left + 5, cut.right - 5], [cut.tallies[0] + 4, cut.left - 6]].some(([from, to]) =>
+    tallestPenMark(cropGray(cut.row, { x: from!, y, width: to! - from!, height })) >= PEN_MARK);
+}
+const PEN_MARK = 0.2;
+
+/**
+ * Whether there is a mark against or over the printed name, where many a tally
+ * starts and `maybeWritten` does not look. Of 7,500 rows with nothing else in
+ * them on six cleanups it offers 300, with 16 tallies among them, 7 of which the
+ * person who typed the sheet had missed as well.
+ */
+function besideName(cut: RowCut, blank: RowCut, column: string): boolean {
+  const x = column === "left" ? 96 : ROOM; // past the card's own line down the left
+  const at = { x, y: cut.top + 4, width: Math.min(cut.left - 6, cut.tallies[0] + 60) - x, height: cut.high - 8 }, piece = cropGray(cut.row, at);
+  const print = printedOn(piece, cropGray(blank.row, { x: at.x - ROOM, y: at.y - ROOM, width: at.width + 2 * ROOM, height: at.height + 2 * ROOM }));
+  return tallestPenMark(piece, print) >= NAME_MARK;
+}
+// At 0.2 two light 1s were missed; the 374 rows more this offers on 13 cleanups hold those two, and the readers call the rest empty.
+const NAME_MARK = 0.17;
+
+/** Whether there is a stroke right on the number box's own line. On the 13 cleanups' 12,200 rows nothing else is seen in, this finds three, all real. */
+function onLine(cut: RowCut): boolean {
+  return markOnLine(cut.row, cut.left, cut.top + 4, cut.top + cut.high - 4) >= LINE_MARK;
+}
+const LINE_MARK = 0.4;
+
 export function cellsForSide(
   image: GrayImage,
   pageNumber: number,
@@ -492,8 +540,13 @@ export function cellsForSide(
    * cost.
    */
   model: DigitModel | null = null,
+  /** Keep each written-in box's whole row as well (`rowCut`). */
+  keepRows = false,
+  /** The blank card's same side, straightened as `image` is: with it, light pencil is also looked for beside and over the printed names. */
+  blank: GrayImage | null = null,
 ): ExtractedCell[] {
   const out: ExtractedCell[] = [];
+  const rightStart = keepRows ? rightColumnStart(map.cells) : 0;
 
   for (const cell of map.cells) {
     const item = itemForRow(cell.row);
@@ -732,10 +785,32 @@ export function cellsForSide(
       ),
       image: cropGray(image, region),
       ...(WRITE_IN_ROWS.has(cell.row) ? { writeIn: cropGray(image, writeInRegion(cell.total, cell.tally, image)) } : {}),
+      ...(keepRows ? { rowCut: cutRow(image, cell, rightStart) } : {}),
       pageNumber,
     });
   }
 
+  if (keepRows) {
+    const found = new Set(out.map((c) => c.row));
+    for (const cell of map.cells) {
+      const item = itemForRow(cell.row);
+      if (!item || found.has(cell.row) || excluded(map, cell.total)) continue;
+      const rowCut = cutRow(image, cell, rightStart);
+      if (!maybeWritten(rowCut, cell.row) && !onLine(rowCut) && !(blank && besideName(rowCut, cutRow(blank, cell, rightStart), cell.column))) continue;
+      const region = cropRegion(cell.total, cell.tally, image), rect = rebase(cell.total, region), tallyRect = rebase(cell.tally, region);
+      const top = Math.min(rect.y, tallyRect.y);
+      out.push({
+        row: cell.row, itemName: item.name, section: item.section, side, ink: 0, tallyInk: 0, hasValue: false, tallyOnly: false,
+        digitValue: null, digitConfidence: 0, tallyCount: null, tallyConfidence: 0,
+        rect, tallyRect,
+        contextRect: { x: tallyRect.x, y: top - 2, width: rect.x + rect.width - tallyRect.x, height: Math.max(rect.height, tallyRect.height) + 4 },
+        image: cropGray(image, region),
+        ...(WRITE_IN_ROWS.has(cell.row) ? { writeIn: cropGray(image, writeInRegion(cell.total, cell.tally, image)) } : {}),
+        rowCut,
+        unfound: true, pageNumber,
+      });
+    }
+  }
   return out;
 }
 

@@ -43,6 +43,8 @@ struct ScanCell: Decodable, Identifiable, Hashable {
         /// front of a person rather than none. `AUTO_ACCEPT` in
         /// src/lib/prefill.ts is where the threshold lives and what it costs.
         var autoAccepted: Bool?
+        /// Why the handwriting readers ask for a person (`Why` in src/lib/reader-rules.ts); nil when they do not, or did not read it.
+        var why: String?
 
         var takenAsRead: Bool { autoAccepted == true }
 
@@ -53,6 +55,13 @@ struct ScanCell: Decodable, Identifiable, Hashable {
         /// check. "read" is the weakest of the three and is named differently
         /// on purpose. Mirrors `prefillTag` in src/lib/prefill.ts.
         var tag: String {
+            if let why {
+                switch why {
+                case "sum or note", "word": return "a sum or a note: check it"
+                case "tally or mark", "one with tallies", "tallies do not fit": return "tallies or a mark: check it"
+                default: return "not sure: check it"
+                }
+            }
             switch source {
             case "digits": return "read: check it"
             case "agreed": return "counted twice: check it"
@@ -295,7 +304,7 @@ final class Engine: NSObject, ObservableObject {
     /// rather than passed as a string: a scan is tens of megabytes, and base64
     /// through `evaluateJavaScript` would be that again with a JavaScript
     /// parser in front of it.
-    func process(pdf url: URL, onProgress: @escaping (EngineProgress) -> Void) async throws -> ScanResult {
+    func process(pdf url: URL, typed: [CellKey] = [], onProgress: @escaping (EngineProgress) -> Void) async throws -> ScanResult {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         let token = WebAssetSchemeHandler.stage(url)
         defer { WebAssetSchemeHandler.unstage(token) }
@@ -306,13 +315,23 @@ final class Engine: NSObject, ObservableObject {
         // while a big file was still being opened.
         progress = EngineProgress(stage: "opening", fraction: 0)
 
+        let hand = HandReaders.available
         var result: ScanResult = try await call("process", params: [
             "url": "\(WebAssetSchemeHandler.scheme)://\(WebAssetSchemeHandler.host)/__inbox/\(token)",
             "fileName": url.lastPathComponent,
             "fileSize": size,
+            "rows": hand,
+            // Stay on the list whatever this reading finds (`ProcessParams.typed` in src/engine.ts).
+            "typed": typed.map { [$0.card, $0.row] },
         ] as [String: Any])
-        await secondOpinion(on: &result)
+        // Before the handwriting readers: a thing named with no number beside it is one of them (`handFinish`).
         await readWriteIns(on: &result)
+        // The handwriting readers' numbers stand on their own. Should they fail, the scan is read as it was before them.
+        if hand, let cards = try? await handReading() {
+            result.cards = cards
+        } else {
+            await secondOpinion(on: &result)
+        }
         return result
     }
 
@@ -568,14 +587,14 @@ final class Engine: NSObject, ObservableObject {
     private var progressObserver: ((EngineProgress) -> Void)?
 
     /// The readers' share of the work: after the pages, before the scan is handed over.
-    private func readersProgress(_ done: Int, of total: Int, stage: String = "readers") {
+    func readersProgress(_ done: Int, of total: Int, stage: String = "readers") {
         let update = EngineProgress(stage: stage, fraction: Double(done) / Double(max(1, total)),
                                     pageNumber: done, total: total)
         progress = update
         progressObserver?(update)
     }
 
-    private func call<T: Decodable>(_ method: String, params: Any) async throws -> T {
+    func call<T: Decodable>(_ method: String, params: Any) async throws -> T {
         await waitForLoad()
 
         let id = nextID

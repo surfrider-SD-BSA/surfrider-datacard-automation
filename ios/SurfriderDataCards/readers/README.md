@@ -1,7 +1,12 @@
-The open handwriting readers the app runs beside its own (OtherReaders.swift).
+The handwriting readers' files. None of them are in git; a build without them works, but reads worse.
 
-The models are 2.6 GB and are not in git. Build them before an iOS build:
+`glm/` (2.8 GB): the readers the app uses (Tally/HandReaders.swift): GLM-OCR and nine add-ons trained on the chapter's
+cards. They need an iPhone with about 3.3 GB of memory free for the app. Put them here before an iOS build with
+
+    python ios/pack-readers.py MODELS FIXED
+
+`*.onnx` folders: the older readers (Tally/OtherReaders.swift), for phones without that memory. Built by
 
     python scripts/export-readers.py
 
-Without them the app builds and runs as before, with Apple's reader as the only second opinion.
+The whole app must stay under Apple's 4 GB.

@@ -29,6 +29,7 @@
 		AA000000000000000000020C /* ReviewScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000010C /* ReviewScreen.swift */; };
 		AA000000000000000000020D /* CardsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000010D /* CardsScreen.swift */; };
 		AA000000000000000000020E /* FinishScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000010E /* FinishScreen.swift */; };
+		AA0000000000000000C1ED02 /* CreditsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000C1ED01 /* CreditsScreen.swift */; };
 		AA0000000000000000000230 /* DocumentScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000130 /* DocumentScanner.swift */; };
 		AA0000000000000000000231 /* PDFPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000131 /* PDFPicker.swift */; };
 		AA0000000000000000000320 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000310 /* ShareViewController.swift */; };
@@ -42,6 +43,8 @@
 		AA00000000000000000004030 /* DrivePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000004031 /* DrivePicker.swift */; };
 		AA0000000000000000000440 /* DriveUpload.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000441 /* DriveUpload.swift */; };
 		AA0000000000000000000510 /* OtherReaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000500 /* OtherReaders.swift */; };
+		AA0000000000000000000530 /* HandReaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000531 /* HandReaders.swift */; };
+		AA0000000000000000000532 /* CardReader in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000533 /* CardReader */; };
 		AA0000000000000000000511 /* readers in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000501 /* readers */; };
 		AA0000000000000000000512 /* onnxruntime in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000521 /* onnxruntime */; };
 /* End PBXBuildFile section */
@@ -95,6 +98,7 @@
 		AA000000000000000000010C /* ReviewScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReviewScreen.swift; path = Tally/Screens/ReviewScreen.swift; sourceTree = "<group>"; };
 		AA000000000000000000010D /* CardsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CardsScreen.swift; path = Tally/Screens/CardsScreen.swift; sourceTree = "<group>"; };
 		AA000000000000000000010E /* FinishScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FinishScreen.swift; path = Tally/Screens/FinishScreen.swift; sourceTree = "<group>"; };
+		AA0000000000000000C1ED01 /* CreditsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CreditsScreen.swift; path = Tally/Screens/CreditsScreen.swift; sourceTree = "<group>"; };
 		AA0000000000000000000130 /* DocumentScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DocumentScanner.swift; path = Tally/DocumentScanner.swift; sourceTree = "<group>"; };
 		AA0000000000000000000131 /* PDFPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PDFPicker.swift; path = Tally/PDFPicker.swift; sourceTree = "<group>"; };
 		AA0000000000000000000301 /* Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Share.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -109,6 +113,7 @@
 		AA00000000000000000004031 /* DrivePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DrivePicker.swift; path = Drive/DrivePicker.swift; sourceTree = "<group>"; };
 		AA0000000000000000000441 /* DriveUpload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DriveUpload.swift; path = Drive/DriveUpload.swift; sourceTree = "<group>"; };
 		AA0000000000000000000500 /* OtherReaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OtherReaders.swift; path = Tally/OtherReaders.swift; sourceTree = "<group>"; };
+		AA0000000000000000000531 /* HandReaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HandReaders.swift; path = Tally/HandReaders.swift; sourceTree = "<group>"; };
 		AA0000000000000000000501 /* readers */ = {isa = PBXFileReference; lastKnownFileType = folder; path = readers; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -118,6 +123,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000000000000000000512 /* onnxruntime in Frameworks */,
+				AA0000000000000000000532 /* CardReader in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -158,6 +164,7 @@
 				AA000000000000000000010F /* Glass.swift */,
 				AA0000000000000000000102 /* Engine.swift */,
 				AA0000000000000000000500 /* OtherReaders.swift */,
+				AA0000000000000000000531 /* HandReaders.swift */,
 				AA0000000000000000000130 /* DocumentScanner.swift */,
 				AA0000000000000000000131 /* PDFPicker.swift */,
 				AA0000000000000000000103 /* TallyModel.swift */,
@@ -172,6 +179,7 @@
 				AA000000000000000000010C /* ReviewScreen.swift */,
 				AA000000000000000000010D /* CardsScreen.swift */,
 				AA000000000000000000010E /* FinishScreen.swift */,
+				AA0000000000000000C1ED01 /* CreditsScreen.swift */,
 				AA000000000000000000000B /* WebAssetSchemeHandler.swift */,
 				AA0000000000000000000313 /* SharedInbox.swift */,
 				AA0000000000000000000410 /* Drive */,
@@ -228,6 +236,7 @@
 			name = "Data Cards";
 			packageProductDependencies = (
 				AA0000000000000000000521 /* onnxruntime */,
+				AA0000000000000000000533 /* CardReader */,
 			);
 			productName = SurfriderDataCards;
 			productReference = AA0000000000000000000005 /* Data Cards.app */;
@@ -278,7 +287,8 @@
 			);
 			mainGroup = AA0000000000000000000002;
 			packageReferences = (
-				AA0000000000000000000520 /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */,
+				AA0000000000000000000520 /* XCLocalSwiftPackageReference "OnnxRuntime" */,
+				AA0000000000000000000534 /* XCLocalSwiftPackageReference "CardReader" */,
 			);
 			productRefGroup = AA0000000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -323,6 +333,7 @@
 				AA000000000000000000020F /* Glass.swift in Sources */,
 				AA0000000000000000000202 /* Engine.swift in Sources */,
 				AA0000000000000000000510 /* OtherReaders.swift in Sources */,
+				AA0000000000000000000530 /* HandReaders.swift in Sources */,
 				AA0000000000000000000230 /* DocumentScanner.swift in Sources */,
 				AA0000000000000000000231 /* PDFPicker.swift in Sources */,
 				AA0000000000000000000203 /* TallyModel.swift in Sources */,
@@ -337,6 +348,7 @@
 				AA000000000000000000020C /* ReviewScreen.swift in Sources */,
 				AA000000000000000000020D /* CardsScreen.swift in Sources */,
 				AA000000000000000000020E /* FinishScreen.swift in Sources */,
+				AA0000000000000000C1ED02 /* CreditsScreen.swift in Sources */,
 				AA0000000000000000000011 /* WebAssetSchemeHandler.swift in Sources */,
 				AA0000000000000000000323 /* SharedInbox.swift in Sources */,
 				AA00000000000000000004000 /* DriveConfig.swift in Sources */,
@@ -404,7 +416,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -448,7 +460,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -624,22 +636,27 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		AA0000000000000000000520 /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/microsoft/onnxruntime-swift-package-manager";
-			requirement = {
-				kind = exactVersion;
-				version = 1.20.0;
-			};
+/* Begin XCLocalSwiftPackageReference section */
+		AA0000000000000000000534 /* XCLocalSwiftPackageReference "CardReader" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = CardReader;
 		};
-/* End XCRemoteSwiftPackageReference section */
+		AA0000000000000000000520 /* XCLocalSwiftPackageReference "OnnxRuntime" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = OnnxRuntime;
+		};
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		AA0000000000000000000521 /* onnxruntime */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = AA0000000000000000000520 /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */;
+			package = AA0000000000000000000520 /* XCLocalSwiftPackageReference "OnnxRuntime" */;
 			productName = onnxruntime;
+		};
+		AA0000000000000000000533 /* CardReader */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA0000000000000000000534 /* XCLocalSwiftPackageReference "CardReader" */;
+			productName = CardReader;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

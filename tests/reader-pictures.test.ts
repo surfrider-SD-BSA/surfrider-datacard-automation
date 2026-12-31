@@ -1,0 +1,47 @@
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { boxAndBigRow, boxAndRow, boxAndTallies, copyPicture, cutRow, pyRound, resizeBicubic, rowWithoutNumber, strokeThrough } from "../src/lib/reader-pictures";
+
+// A made-up page with a ring in the box, its printed lines, tally strokes and slanted scratches: no real card is needed here.
+// The expected values are the bytes Python and Pillow make of the same page with the code the readers were scored with.
+const W = 1700, H = 2200, page = { width: W, height: H, data: new Uint8Array(W * H) };
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  let v = 225 + ((x * 31 + y * 17 + ((x * y) % 13)) % 23);
+  if ((x - 790) ** 2 + (y - 783) ** 2 < 400) v = 40;
+  if (y >= 754 && y < 812 && ((x >= 752 && x < 756) || (x >= 852 && x < 856))) v = 30;
+  if ((x + y) % 97 < 3) v = 60;
+  if (y >= 760 && y < 800 && x % 40 < 4 && x > 260 && x < 560) v = 20;
+  page.data[y * W + x] = v;
+}
+const row = { column: "left", total: { x: 754, y: 754, width: 100, height: 58 }, tally: { x: 218, y: 754, width: 530, height: 58 } };
+const foot = { column: "left", total: { x: 735, y: 2140, width: 117, height: 42 }, tally: { x: 223, y: 2140, width: 506, height: 42 } };
+const EXPECTED = {
+  row: ["ca225b946c60bcef50fc7ae3748a97f0", "2fa447eb66fc2a5b21c5574f700eeb3a", "9d1682a488a1654eed92ea089cd97433", "592005f1a8e03c31a599ea6518a5cd04", "11d2bec8439a9dbb6c130d443a279660", "9bd56c6c6fbdbf8086a9a0a8676c0112"],
+  foot: ["bbf8d926dc5d14c9430778a13c0f2347", "75a37fbb851422939d97c65824f7206f", "7e54b0f8d07e973b507e8c2e3179ff82", "c7bba9a72018063770fc50afd1f027d6", "2cc76a2052062dc5aed600371e869c64", "b277691011900c6e3fd74511b14c51c7"],
+};
+
+describe("the readers' pictures", () => {
+  for (const [name, cell] of [["row", row], ["foot", foot]] as const) {
+    it(`are the bytes the readers were scored on (${name === "row" ? "a row in the page" : "the last row, past the page's foot"})`, () => {
+      const c = cutRow(page, cell, 0);
+      const made = [boxAndTallies(c), boxAndRow(c), boxAndBigRow(c), rowWithoutNumber(c), copyPicture(c, false), copyPicture(c, true)];
+      expect(made.map((g) => createHash("md5").update(g.data).digest("hex"))).toEqual(EXPECTED[name]);
+    });
+  }
+  it("tells a line down the column from a long 1", () => {
+    const drawn = (from: number, to: number) => {
+      const data = new Uint8Array(W * H).fill(235);
+      for (let x = 700; x < 860; x++) for (const y of [753, 812]) data[y * W + x] = 120; // the box's printed lines
+      for (let y = from; y < to; y++) for (let x = 0; x < 3; x++) data[y * W + 800 + Math.round((y - 754) / 12) + x] = 150;
+      return strokeThrough(cutRow({ width: W, height: H, data }, row, 0));
+    };
+    expect([drawn(600, 1000), drawn(745, 825), drawn(700, 800), drawn(0, 0)]).toEqual([true, false, false, false]);
+  });
+  it("rounds halves to even, as Python does", () => {
+    expect([0.5, 1.5, 2.5, 3.5, 2.4, 2.6].map(pyRound)).toEqual([0, 2, 2, 4, 2, 3]);
+  });
+  it("leaves a picture of the right size alone", () => {
+    const img = { width: 2, height: 2, data: new Uint8Array([0, 50, 100, 255]) };
+    expect([...resizeBicubic(img, 2, 2).data]).toEqual([0, 50, 100, 255]);
+  });
+});

@@ -58,8 +58,21 @@ import {
   MIN_BANNER_OVERLAP,
   type PairingProblem,
 } from "./lib/register";
+import * as pictures from "./lib/reader-pictures";
+import {
+  answer,
+  empty,
+  readCleanup,
+  readNumber,
+  settled,
+  linesDown,
+  slashes,
+  type BoxAnswer,
+  type ReadBox,
+  type Reader,
+} from "./lib/reader-rules";
 import { fillTemplate, suggestFilename } from "./lib/xlsx";
-import { cleanWriteIn, writeInItems } from "./lib/writeins";
+import { cleanWriteIn, darkened, readsWords, thingsIn, WRITE_IN_ROWS, writeInItems } from "./lib/writeins";
 import type { ExtractedCard as ExportCard, TrainingBox } from "./lib/xlsx";
 
 // ---------------------------------------------------------------------------
@@ -178,14 +191,32 @@ const state = {
   middle: new Map<string, (string | null)[]>(),
   /** Our two tally readers' text for a tally-only box, keyed "card:row" (tallyFromReaders in lib/prefill.ts). */
   tally: new Map<string, (string | null)[]>(),
+  /** What the handwriting readers have said so far, keyed "card:row" (`handReads`). */
+  handBoxes: new Map<string, ReadBox>(),
+  /** Their answers once every box is read (`handFinish`): then nothing above has a say any more. */
+  hand: null as Map<string, BoxAnswer> | null,
+  /** What the phone's text reader made of the write-in rows, keyed "card:row" (`writeInTexts`). */
+  written: new Map<string, string>(),
+  /** The boxes a person settled before this reading, keyed "card:row" (`ProcessParams.typed`). */
+  typed: new Set<string>(),
 };
 
 /** Every cell of the scan in order, with its reading and the phone's second opinion, ranked. */
 function rankedCells() {
+  if (state.hand) {
+    const hand = state.hand;
+    return state.cards.flatMap((card) =>
+      card.cells.map((cell) => {
+        const a = hand.get(`${card.cardNumber}:${cell.row}`)!;
+        const read = { value: a.value, confidence: a.sure, source: "digits" as const, tally: null, digits: a.value };
+        return { card, cell, read, prefill: read, accepted: a.why === null };
+      }),
+    );
+  }
   // A written number is our tuned reader's where it has read the box (mainReading in lib/prefill.ts),
   // and a tally-only box our tally readers' count where they give one (tallyFromReaders).
   const all = state.cards.flatMap((card) =>
-    card.cells.map((cell) => {
+    card.cells.filter((cell) => !cell.unfound).map((cell) => {
       const key = `${card.cardNumber}:${cell.row}`;
       const read = prefillFor(cell);
       const counted = read && cell.tallyOnly ? tallyFromReaders(read, state.tally.get(key)) : read;
@@ -252,7 +283,7 @@ function seedFromFilename(name: string): { date: string; shoreline: string } | n
  * a core of its own, and each reader holds its own copy of the digit model.
  */
 type Pool = {
-  submit(pageNumber: number, image: GrayImage, done: (page: PageCells) => void): Promise<void>;
+  submit(pageNumber: number, image: GrayImage, rows: boolean, done: (page: PageCells) => void): Promise<void>;
   drain(): Promise<void>;
 };
 
@@ -283,7 +314,7 @@ function readPool(refs: Awaited<ReturnType<typeof loadReferences>>): Promise<Poo
         waiting.shift()?.();
       };
       return {
-        async submit(pageNumber, image, done) {
+        async submit(pageNumber, image, rows, done) {
           if (failure) throw failure;
           while (idle.length === 0) await new Promise<void>((r) => waiting.push(r));
           const w = idle.pop()!;
@@ -302,7 +333,7 @@ function readPool(refs: Awaited<ReturnType<typeof loadReferences>>): Promise<Poo
           });
           busy.add(job);
           void job.then(() => busy.delete(job));
-          w.postMessage({ type: "page", pageNumber, image }, [image.data.buffer]);
+          w.postMessage({ type: "page", pageNumber, image, rows }, [image.data.buffer]);
         },
         async drain() {
           await Promise.all([...busy]);
@@ -321,6 +352,63 @@ interface ProcessParams {
   url: string;
   fileName: string;
   fileSize: number;
+  /** Keep each box's whole row for the handwriting readers (`handPictures`). */
+  rows?: boolean;
+  /**
+   * The boxes a person has already settled on this scan, as [card, row]: a
+   * draft's, or the earlier cards' when more are added. They stay on the list
+   * whatever is found this time. The other set of readers finds other boxes, and
+   * a number somebody typed must not go out where nobody can see it.
+   */
+  typed?: [number, number][];
+}
+
+/** The scan's cards as Swift shows them. */
+function cardsForReview(): unknown[] {
+  // Ranked across the whole scan: the least sure share is shown, the rest
+  // taken as read. See SHOW_SHARE in lib/prefill.ts.
+  const ranked = rankedCells();
+  let k = 0;
+  return state.cards.map((card) => ({
+    cardNumber: card.cardNumber,
+    column: columnLetter(card.cardNumber),
+    missingSides: card.missingSides,
+    cells: card.cells.filter((cell) => state.hand || !cell.unfound).flatMap((cell) => {
+      const { accepted, prefill: hand } = ranked[k++]!;
+      const why = state.hand?.get(`${card.cardNumber}:${cell.row}`)?.why ?? null;
+      // Nothing written there, say the handwriting readers: left blank, like any box the app did not offer.
+      if (state.hand && accepted && hand!.value === 0 && !state.typed.has(`${card.cardNumber}:${cell.row}`)) return [];
+      const prefill = state.hand ? hand : prefillFor(cell);
+      return [{
+        row: cell.row,
+        itemName: cell.itemName,
+        // The card's own words, for the checking screens. The export keeps
+        // `itemName`, the template's. See lib/card-labels.ts.
+        cardLabel: CARD_LABELS[cell.row]?.label ?? cell.itemName,
+        cardNote: CARD_LABELS[cell.row]?.note ?? null,
+        section: cell.section,
+        side: cell.side,
+        hasValue: cell.hasValue,
+        tallyOnly: cell.tallyOnly,
+        pageNumber: cell.pageNumber,
+        // Null only where both readers declined outright; the gate is 0 and
+        // fills everything either of them offers. See lib/prefill.ts.
+        prefill: prefill && {
+          value: prefill.value,
+          confidence: prefill.confidence,
+          source: prefill.source,
+          // Whether this cell is taken as read and kept off the review list.
+          // Decided here rather than by comparing confidences on the far
+          // side, because which cells a person is shown must not depend on
+          // which front end they opened -- the desktop tool and the phone
+          // read the threshold from the same constant.
+          autoAccepted: accepted,
+          // Why a person is asked, when the handwriting readers are the ones asking.
+          why,
+        },
+      }];
+    }),
+  }));
 }
 
 /**
@@ -344,11 +432,15 @@ async function process(params: ProcessParams) {
   state.fileName = params.fileName;
   state.fileSize = params.fileSize;
 
+  state.typed = new Set((params.typed ?? []).map(([card, row]) => `${card}:${row}`));
+  const rows = (params.rows ?? false) || state.typed.size > 0;
+
   const pages: PageCells[] = [];
   const pool = await readPool(refs);
   let read = 0;
   const pageCount = await rasterizePdf(file, async ({ pageNumber, image, total }) => {
     const done = (page: PageCells) => {
+      if (!params.rows) for (const cell of page.cells) delete cell.rowCut; // big, and only the handwriting readers want them
       pages.push(page);
       read++;
       progress("reading", (read / total) * 0.98, { pageNumber: read, total });
@@ -356,7 +448,7 @@ async function process(params: ProcessParams) {
     if (pool) {
       // Wait for a free reader, not for this page: decoding goes on while the
       // others read, and at most one page per reader is held at a time.
-      await pool.submit(pageNumber, image, done);
+      await pool.submit(pageNumber, image, rows, done);
       return;
     }
     const registered = registerAgainstBestSide(image, targets, pageNumber);
@@ -367,7 +459,7 @@ async function process(params: ProcessParams) {
       bannerOverlap: registered.bannerOverlap,
       ruleOverlap: registered.ruleOverlap,
       cells: registered.trusted
-        ? cellsForSide(registered.image, pageNumber, refs.maps[registered.side], registered.side, refs.digits)
+        ? cellsForSide(registered.image, pageNumber, refs.maps[registered.side], registered.side, refs.digits, rows, refs.images[registered.side])
         : [],
     });
   });
@@ -379,6 +471,15 @@ async function process(params: ProcessParams) {
   progress("pairing", 0.99);
   const { cards, problems } = pairIntoCards(pages);
   state.cards = cards.map(assembleCard);
+  for (const card of state.cards) {
+    for (const cell of card.cells) {
+      if (cell.unfound && state.typed.has(`${card.cardNumber}:${cell.row}`)) {
+        delete cell.unfound;
+        cell.hasValue = true;
+      }
+    }
+    if (!params.rows) card.cells = card.cells.filter((cell) => !cell.unfound);
+  }
   state.problems = problems;
   state.second.clear();
   state.others.clear();
@@ -386,6 +487,9 @@ async function process(params: ProcessParams) {
   state.check.clear();
   state.middle.clear();
   state.tally.clear();
+  state.handBoxes.clear();
+  state.written.clear();
+  state.hand = null;
   progress("done", 1);
 
   return {
@@ -408,47 +512,7 @@ async function process(params: ProcessParams) {
     })),
     minBannerOverlap: MIN_BANNER_OVERLAP,
     problems: state.problems,
-    cards: ((): unknown[] => {
-      // Ranked across the whole scan: the least sure share is shown, the rest
-      // taken as read. See SHOW_SHARE in lib/prefill.ts.
-      const accepted = rankedCells().map((x) => x.accepted);
-      let k = 0;
-      return state.cards.map((card) => ({
-      cardNumber: card.cardNumber,
-      column: columnLetter(card.cardNumber),
-      missingSides: card.missingSides,
-      cells: card.cells.map((cell) => {
-        const prefill = prefillFor(cell);
-        k++;
-        return {
-          row: cell.row,
-          itemName: cell.itemName,
-          // The card's own words, for the checking screens. The export keeps
-          // `itemName`, the template's. See lib/card-labels.ts.
-          cardLabel: CARD_LABELS[cell.row]?.label ?? cell.itemName,
-          cardNote: CARD_LABELS[cell.row]?.note ?? null,
-          section: cell.section,
-          side: cell.side,
-          hasValue: cell.hasValue,
-          tallyOnly: cell.tallyOnly,
-          pageNumber: cell.pageNumber,
-          // Null only where both readers declined outright; the gate is 0 and
-          // fills everything either of them offers. See lib/prefill.ts.
-          prefill: prefill && {
-            value: prefill.value,
-            confidence: prefill.confidence,
-            source: prefill.source,
-            // Whether this cell is taken as read and kept off the review list.
-            // Decided here rather than by comparing confidences on the far
-            // side, because which cells a person is shown must not depend on
-            // which front end they opened -- the desktop tool and the phone
-            // read the threshold from the same constant.
-            autoAccepted: accepted[k - 1],
-          },
-        };
-      }),
-    }));
-    })(),
+    cards: cardsForReview(),
   };
 }
 
@@ -560,22 +624,22 @@ function tallyStripBoxes() {
 
 /**
  * Every "Other (write-in)" row's picture (lib/writeins.ts), for the phone's
- * text reader to read what the volunteer wrote there. Only rows with a number
- * or marks in them: an empty Other row has nothing to name.
+ * text reader to read what the volunteer wrote there (`readsWords`). Each row
+ * comes twice, as it is and `darkened`; `writeInTexts` takes the first with words.
  */
 function writeInAreas() {
-  return state.cards.flatMap((card) =>
+  return [(g: GrayImage) => g, darkened].flatMap((as) => state.cards.flatMap((card) =>
     card.cells
-      .filter((cell) => cell.writeIn && cell.hasValue)
+      .filter(readsWords)
       .map((cell) => {
-        const w = cell.writeIn!;
+        const w = as(cell.writeIn!);
         return {
           cardNumber: card.cardNumber,
           row: cell.row,
           png: cropToCanvas(w, 0, 0, w.width, w.height, 1).toDataURL("image/png").replace(/^data:image\/png;base64,/, ""),
         };
       }),
-  );
+  ));
 }
 
 /**
@@ -584,11 +648,12 @@ function writeInAreas() {
  * for the rows where something was written.
  */
 function writeInTexts(params: { reads: [number, number, string[]][] }) {
-  return {
-    writeIns: params.reads
-      .map(([card, row, lines]) => [card, row, cleanWriteIn(lines)] as [number, number, string])
-      .filter(([, , text]) => text.length > 0),
-  };
+  const texts = params.reads
+    .map(([card, row, lines]) => [card, row, cleanWriteIn(lines)] as [number, number, string])
+    .filter(([, , text]) => text.length > 0);
+  const writeIns = texts.filter(([card, row], i) => texts.findIndex((t) => t[0] === card && t[1] === row) === i);
+  state.written = new Map(writeIns.map(([card, row, text]) => [`${card}:${row}`, text]));
+  return { writeIns };
 }
 
 /**
@@ -631,6 +696,105 @@ function secondOpinions(params: {
       .filter(({ prefill }) => prefill?.source === "digits" && prefill.confidence <= MIDDLE_DOUBT)
       .map(({ card, cell }) => [card.cardNumber, cell.row]),
   };
+}
+
+// ---------------------------------------------------------------------------
+// The handwriting readers (ios/SurfriderDataCards/Tally/HandReaders.swift).
+//
+// Swift runs one reader over many boxes at a time: it asks for the pictures,
+// hands back what was read, and at the end this side decides the numbers and
+// which boxes a person looks at (lib/reader-rules.ts).
+// ---------------------------------------------------------------------------
+
+const PICTURES = {
+  tallies: pictures.boxAndTallies,
+  row: pictures.boxAndRow,
+  big: pictures.boxAndBigRow,
+  hidden: pictures.rowWithoutNumber,
+  copy: (c: pictures.RowCut) => pictures.copyPicture(c, false),
+  copyrow: (c: pictures.RowCut) => pictures.copyPicture(c, true),
+};
+
+/** Start the readers on this scan: every box they are to read, as [card, row]. */
+function handStart() {
+  state.hand = null;
+  state.handBoxes.clear();
+  for (const card of state.cards) {
+    for (const cell of card.cells) {
+      if (!cell.rowCut) throw new Error("the scan was read without its rows");
+      state.handBoxes.set(`${card.cardNumber}:${cell.row}`, {
+        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: "", rowCopy: "", writeIn: false, unfound: !!cell.unfound, faint: !cell.hasValue,
+      });
+    }
+  }
+  return { boxes: [...state.handBoxes.values()].map((b) => [Number(b.card), b.row]) };
+}
+
+/** The pictures one reader looks at, grey bytes one after the other. */
+function handPictures(params: { kind: keyof typeof PICTURES; boxes: [number, number][] }) {
+  const made = params.boxes.map(([card, row]) => PICTURES[params.kind](findCell(card, row)!.rowCut!));
+  const { width, height } = made[0]!;
+  let gray = "";
+  for (const g of made) for (let i = 0; i < g.data.length; i += 0x8000) gray += String.fromCharCode(...g.data.subarray(i, i + 0x8000));
+  return { width, height, gray: btoa(gray) };
+}
+
+/** What one reader said, as [card, row, text, how sure]. */
+function handReads(params: { reader: Reader | "tallycount" | "copy" | "copyrow"; reads: [number, number, string, number][] }) {
+  for (const [card, row, text, sure] of params.reads) {
+    const b = state.handBoxes.get(`${card}:${row}`);
+    if (!b) throw new Error(`card ${card} row ${row} was not asked for`);
+    if (params.reader === "copy") b.copy = text;
+    else if (params.reader === "copyrow") {
+      b.rowCopy = text;
+      b.writeIn = WRITE_IN_ROWS.has(row) || /write/i.test(text);
+    } else if (params.reader === "tallycount") b.tally = [readNumber(text), sure];
+    else b.reads[params.reader] = [readNumber(text), sure];
+  }
+  return { ok: true };
+}
+
+/**
+ * After the first two readers: the boxes they do not settle, which the other
+ * eight read (not the `faint` ones, those are the first two's alone), and those the tallies are counted and the writing copied of, which
+ * is every box that is not `empty`.
+ */
+function handUnsettled() {
+  const all = [...state.handBoxes.values()], at = (b: ReadBox) => [Number(b.card), b.row];
+  return { boxes: all.filter((b) => !settled(b) && !b.faint).map(at), check: all.filter((b) => !empty(b)).map(at) };
+}
+
+/**
+ * Every box is read: the numbers, who looks at what, and the cards as they now
+ * are. The rows are let go. `detail` adds what every reader said, for checking
+ * the app against the tests.
+ */
+function handFinish(params: { detail?: boolean }) {
+  const boxes = [...state.handBoxes.values()];
+  const cellOf = (b: ReadBox) => findCell(Number(b.card), b.row)!, sideOf = (b: ReadBox) => `${b.card} ${cellOf(b).side}`;
+  const ones = boxes.filter((b) => answer(b) === 1).map((b) => ({ side: sideOf(b), row: b.row, tally: b.tally, cut: cellOf(b).rowCut! }));
+  const nothing = new Set([
+    ...slashes(ones.map((o) => ({ ...o, lean: pictures.strokeLean(pictures.boxOf(o.cut)) }))),
+    ...linesDown(ones.map((o) => ({ ...o, through: pictures.strokeThrough(o.cut) }))),
+  ]);
+  for (const b of boxes) b.slash = nothing.has(`${sideOf(b)}:${b.row}`);
+  for (const b of boxes) {
+    // Light pencil the phone's text reader misses ("champagne top") is often in the copy of the row.
+    const text = state.written.get(`${b.card}:${b.row}`) ?? "";
+    b.named = writeInItems(text, null).length;
+    b.things = thingsIn(text || (WRITE_IN_ROWS.has(b.row) ? cleanWriteIn(b.rowCopy.split("\n")) : ""));
+  }
+  const answers = readCleanup(boxes);
+  state.hand = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, answers[i]!]));
+  for (const card of state.cards) {
+    for (const cell of card.cells) {
+      delete cell.rowCut;
+      // The readers found a number where the app had seen only a speck.
+      if (cell.unfound && (state.hand.get(`${card.cardNumber}:${cell.row}`)!.value > 0)) cell.hasValue = true;
+      delete cell.unfound;
+    }
+  }
+  return { cards: cardsForReview(), ...(params.detail ? { detail: boxes.map((b, i) => ({ ...b, ...answers[i]! })) } : {}) };
 }
 
 interface ExportParams {
@@ -779,6 +943,8 @@ function reset() {
   state.check.clear();
   state.middle.clear();
   state.tally.clear();
+  state.handBoxes.clear();
+  state.hand = null;
   return { ok: true };
 }
 
@@ -794,6 +960,11 @@ const METHODS: Record<string, (params: any) => unknown | Promise<unknown>> = {
   writeInAreas,
   writeInTexts,
   secondOpinions,
+  handStart,
+  handPictures,
+  handReads,
+  handUnsettled,
+  handFinish,
   export: exportWorkbook,
   reset,
 };

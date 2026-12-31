@@ -127,7 +127,7 @@ final class HarnessUITests: XCTestCase {
         }
         XCTAssertFalse(targets.isEmpty, "no targets")
 
-        let app = XCUIApplication(bundleIdentifier: appBundleID)
+        let app = theApp()
         app.launch()
 
         // Screen 2: the waiting scan starts a cleanup. The date defaults to today; a beach is needed.
@@ -158,7 +158,7 @@ final class HarnessUITests: XCTestCase {
         let nothing = app.buttons["Try another scan"]
         let cardsOnly = app.buttons["See the cards"]
         let began = Date()
-        while !start.exists && !cardsOnly.exists && Date().timeIntervalSince(began) < 1800 {
+        while !start.exists && !cardsOnly.exists && Date().timeIntervalSince(began) < 5400 {
             if nothing.exists && !failed.exists {
                 shot("nothing-found")
                 note("NOTHING FOUND: \(texts(app))")
@@ -172,7 +172,7 @@ final class HarnessUITests: XCTestCase {
             }
             sleep(2)
         }
-        XCTAssertTrue(start.exists || cardsOnly.exists, "reading did not finish in 30 minutes: \(texts(app))")
+        XCTAssertTrue(start.exists || cardsOnly.exists, "reading did not finish in 90 minutes: \(texts(app))")
         note("read in \(Int(Date().timeIntervalSince(began)))s")
         shot("reading-done")
         if cardsOnly.exists {
@@ -251,13 +251,20 @@ final class HarnessUITests: XCTestCase {
         }
     }
 
+    /// HAND: the Mac reads for the handwriting readers, which do not run in the simulator (ios.sh).
+    private func theApp() -> XCUIApplication {
+        let app = XCUIApplication(bundleIdentifier: appBundleID)
+        if let hand = ProcessInfo.processInfo.environment["HAND"], !hand.isEmpty { app.launchEnvironment["HAND_READERS_FOLDER"] = hand }
+        return app
+    }
+
     /// DRIVE=1: "Choose from Google Drive" with no Google account. Opens the
     /// chapter's folder (GOOGLE_DRIVE_FOLDER_ID), goes down to "Not entered",
     /// opens the first scan and waits for it to be read.
     func testDriveFolder() throws {
         let env = ProcessInfo.processInfo.environment
         guard env["DRIVE"] == "1" else { return }
-        let app = XCUIApplication(bundleIdentifier: appBundleID)
+        let app = theApp()
         app.launch()
 
         let beach = app.textFields.element(boundBy: 0)
@@ -297,7 +304,7 @@ final class HarnessUITests: XCTestCase {
     func testWorkflow() throws {
         let env = ProcessInfo.processInfo.environment
         guard env["WORKFLOW"] == "1" else { return }
-        let app = XCUIApplication(bundleIdentifier: appBundleID)
+        let app = theApp()
         app.launch()
 
         let beach = app.textFields.element(boundBy: 0)
@@ -415,7 +422,7 @@ final class HarnessUITests: XCTestCase {
                 return (c, p[1], p[2], v)
             }
         XCTAssertEqual(expected.count, 3, "run WORKFLOW=1 first")
-        let app = XCUIApplication(bundleIdentifier: appBundleID)
+        let app = theApp()
         app.launch()
 
         // The shared PDF opens a new cleanup; the draft waits on screen 1.

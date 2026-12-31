@@ -1,0 +1,91 @@
+// phone-read MODEL_FOLDER PICS/SET-KIND OUT.json [--lora FOLDER[:SHARE]]... [--half] [--most N] [--only N] [--check]
+// Reads every picture of a set with one reader, in the phone's own engine, and says how long it took and the most memory it used.
+// phone-read --serve FOLDER READERS_FOLDER: reads for the app in the simulator, where MLX does not run (HandReaders.standIn).
+import CardReader
+import Foundation
+import MLX
+
+setvbuf(stdout, nil, _IOLBF, 0)
+var args = Array(CommandLine.arguments.dropFirst()), loras: [(String, Float)] = [], most = 8, only = Int.max, half = false, check = false, plain: [String] = []
+while !args.isEmpty {
+    let a = args.removeFirst()
+    switch a {
+    case "--lora": let p = args.removeFirst().split(separator: ":"); loras.append((String(p[0]), p.count > 1 ? Float(p[1])! : 1))
+    case "--most": most = Int(args.removeFirst())!
+    case "--only": only = Int(args.removeFirst())!
+    case "--half": half = true
+    case "--check": check = true
+    default: plain.append(a)
+    }
+}
+if plain.first == "--serve" {
+    struct Ask: Decodable { let width: Int, height: Int, most: Int, addOns: [String: Float] }
+    let folder = URL(fileURLWithPath: plain[1]), readers = URL(fileURLWithPath: plain[2]), files = FileManager.default
+    let reader = try CardReader(model: readers, fixed: readers.appendingPathComponent("fixed.json"))
+    var using: [String: Float]?, read = 0
+    print("ready")
+    while true {
+        let asks = ((try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
+        if asks.isEmpty { usleep(10_000); continue }
+        for file in asks {
+            let ask = try JSONDecoder().decode(Ask.self, from: Data(contentsOf: file)), name = file.deletingPathExtension(), picture = name.appendingPathExtension("gray")
+            if using != ask.addOns {
+                try reader.use(ask.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: readers.appendingPathComponent($0.key), half: true), share: $0.value) })
+                using = ask.addOns
+                print("\(read) read, now", ask.addOns.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: " + "))
+            }
+            let gray = [UInt8](try Data(contentsOf: picture)), size = ask.width * ask.height
+            let answers: [[String: Any]] = try stride(from: 0, to: gray.count, by: size).map {
+                let a = try reader.read(Array(gray[$0 ..< $0 + size]), width: ask.width, height: ask.height, most: ask.most)
+                return ["text": a.text, "conf": a.sure]
+            }
+            read += answers.count
+            try JSONSerialization.data(withJSONObject: answers).write(to: name.appendingPathExtension("reply"), options: .atomic)
+            try files.removeItem(at: file); try files.removeItem(at: picture)
+        }
+    }
+}
+struct Set_: Decodable { let width: Int, height: Int, keys: [String] }
+let model = URL(fileURLWithPath: plain[0]), pics = plain[1], folder = URL(fileURLWithPath: pics).deletingLastPathComponent()
+Memory.cacheLimit = (Int(ProcessInfo.processInfo.environment["CACHE"] ?? "") ?? 256) << 20
+func most(_ what: String) { print(String(format: "  %@: now %.2f GB, at most %.2f, kept spare %.2f", what, Double(Memory.activeMemory) / 1e9, Double(Memory.peakMemory) / 1e9, Double(Memory.cacheMemory) / 1e9)); Memory.peakMemory = 0 }
+var t = Date()
+let reader = try CardReader(model: model, fixed: folder.appendingPathComponent("fixed.json"))
+print(String(format: "loaded in %.1f s, %.2f GB", -t.timeIntervalSinceNow, Double(Memory.activeMemory) / 1e9))
+most("model in")
+if check {
+    for (w, h) in [(448, 280), (728, 280), (1120, 392)] {
+        let gray = [UInt8](try Data(contentsOf: folder.appendingPathComponent("check-\(w)x\(h).gray")))
+        let want = try Data(contentsOf: folder.appendingPathComponent("check-\(w)x\(h).f32")).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        let got = reader.input(gray, width: w, height: h).asArray(Float.self)
+        print("input \(w)x\(h):", got.count == want.count, "largest difference", zip(got, want).map { abs($0 - $1) }.max()!)
+    }
+}
+t = Date()
+let addOns = try loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }
+try reader.use(addOns)
+print(String(format: "reader put in in %.2f s", -t.timeIntervalSinceNow))
+most("reader in")
+let set = try JSONDecoder().decode(Set_.self, from: Data(contentsOf: URL(fileURLWithPath: pics + ".json")))
+let bytes = try Data(contentsOf: URL(fileURLWithPath: pics + ".gray"), options: .mappedIfSafe), size = set.width * set.height
+var out: [[String: Any]] = []; t = Date(); let n = min(only, set.keys.count)
+if check {
+    // Stopped in the middle of a picture, wherever that is, it says so, and reading the picture again gives the same.
+    let picture = [UInt8](bytes[0 ..< size]), whole = try reader.read(picture, width: set.width, height: set.height, most: most)
+    for at in [0, 1, 30, 41, 42] {
+        var asked = 0, stopped = false
+        reader.mayGoOn = { asked += 1; return asked <= at }
+        do { _ = try reader.read(picture, width: set.width, height: set.height, most: most) } catch ReaderError.stopped { stopped = true }
+        reader.mayGoOn = { true }
+        let again = try reader.read(picture, width: set.width, height: set.height, most: most)
+        print("stopped at step \(at):", stopped, "| the same again:", again.text == whole.text && again.sure == whole.sure)
+    }
+}
+for i in 0 ..< n {
+    let a = try reader.read([UInt8](bytes[i * size ..< (i + 1) * size]), width: set.width, height: set.height, most: most)
+    out.append(["key": set.keys[i], "text": a.text, "conf": a.sure, "tokens": a.tokens])
+    if i == 0 || (i + 1) % max(1, n / 20) == 0 { print(String(format: "%d of %d, %.0f s", i + 1, n, -t.timeIntervalSinceNow)) }
+}
+try JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: plain[2]))
+most("reading")
+print(String(format: "done: %.3f s a picture", -t.timeIntervalSinceNow / Double(max(1, n))))

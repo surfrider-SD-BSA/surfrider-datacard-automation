@@ -61,11 +61,15 @@ struct Draft: Codable {
     }
 
     /// Is this draft for the scan now in memory?
+    ///
+    /// Not by the number of boxes: the same file read by the other set of
+    /// readers (HandReaders.available) has a few more or fewer. Only a draft too
+    /// old to say which boxes were checked needs them the same.
     func matches(_ scan: ScanResult) -> Bool {
         fileName == scan.fileName
             && fileSize == scan.fileSize
             && cardCount == scan.cards.count
-            && cellCount == scan.cards.reduce(0) { $0 + $1.cells.count }
+            && (unchecked != nil || cellCount == scan.cards.reduce(0) { $0 + $1.cells.count })
     }
 
     /// "3 minutes ago", for a line somebody has to make a decision from.

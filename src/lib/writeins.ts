@@ -12,6 +12,7 @@
  * counts for the spreadsheet.
  */
 import type { Rect } from "./cells";
+import type { GrayImage } from "./image";
 import { CARD_LABELS } from "./card-labels";
 import { TAXONOMY } from "./taxonomy";
 
@@ -24,7 +25,10 @@ export const WRITE_IN_ROWS: ReadonlySet<number> = new Set(
  * Where to read a write-in row, in the registered page's coordinates: from the
  * column's left edge (the page's edge, or the middle of the page for the right
  * column) to just short of the TOTAL box, and from the top of the row to one
- * and a half rows below it.
+ * and a half rows below it at the foot of the page, where there is room to
+ * write. The other four have a dark heading below them, and past it the next
+ * row's label, which came out as a write-in when it was cut in half
+ * ("Condiame" for Condoms).
  */
 export function writeInRegion(total: Rect, tally: Rect, page: { width: number; height: number }): Rect {
   const top = Math.min(total.y, tally.y), bottom = Math.max(total.y + total.height, tally.y + tally.height);
@@ -32,9 +36,34 @@ export function writeInRegion(total: Rect, tally: Rect, page: { width: number; h
   const x0 = tally.x > page.width / 2 ? Math.round(page.width * 0.52) : 0;
   const y0 = Math.max(0, Math.floor(top - 0.15 * h));
   const x1 = Math.max(x0 + 1, Math.floor(total.x - 2));
-  const y1 = Math.min(page.height, Math.ceil(bottom + 1.5 * h));
+  const y1 = Math.min(page.height, Math.ceil(bottom + (bottom > 0.85 * page.height ? 1.5 : 0.9) * h));
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
+
+/**
+ * Whether the text reader is given a row. With the handwriting readers
+ * (`rowCut`) every write-in row: "duct tape 1, confetti 100" beside an empty box
+ * has no number to go by, only what looks like tallies, and was left out until 31
+ * December 2026. Otherwise only a row with a number has something to name.
+ */
+export const readsWords = (cell: { writeIn?: unknown; hasValue: boolean; rowCut?: unknown }) => !!cell.writeIn && (cell.hasValue || !!cell.rowCut);
+
+/**
+ * A write-in row's picture with light pencil made dark: whatever is a little
+ * darker than the paper (the level two fifths of the picture are lighter
+ * than) comes out four times as dark. The phone's text reader finds words in 41
+ * rows it reads nothing in otherwise, and misses 18 others, so it gets both.
+ */
+export function darkened({ width, height, data }: GrayImage): GrayImage {
+  const count = new Uint32Array(256);
+  for (const v of data) count[v]!++;
+  let paper = 255;
+  for (let n = 0; paper > 0; paper--) if ((n += count[paper]!) > 0.4 * data.length) break;
+  return { width, height, data: data.map((v) => Math.max(0, Math.min(255, 255 - (paper - 6 - v) * 4))) };
+}
+
+/** "N/A" (read "NIA"), "none", "TOTAL" cut in half, and a heading's words read apart ("RUBBER &", "LATEX"). */
+const NOTHING = /^\W*(?:n\W*[\/|1Il]\W*a|none|nothing|(?:to)?tal|(?:rubber|paper) &\W*|(?:& )?latex|& wood)\W*$/i;
 
 const letters = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
 
@@ -98,11 +127,14 @@ export function cleanWriteIn(lines: string[]): string {
         break;
       }
     }
-    if (letters(line).length < 3 || printed(line)) continue;
+    if (letters(line).length < 3 || printed(line) || NOTHING.test(line)) continue;
     kept.push(line.trim());
   }
   return kept.join(", ");
 }
+
+/** How many things a write-in names, each once where no number stands beside it. */
+export const thingsIn = (text: string): number => writeInItems(text, null).reduce((n, item) => n + (item.count ?? 1), 0);
 
 export interface WriteInItem {
   name: string;

@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import { answer, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+
+const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks", "soup4"];
+let row = 0;
+/** Every reader says `value`, `sure` of it, except those in `other`. Rows are two apart, so no box is another's neighbour. */
+function box(value: number, sure: number, other: Partial<Record<Reader, Reading>> = {}, rest: Partial<ReadBox> = {}): ReadBox {
+  const reads = Object.fromEntries(ALL.map((r) => [r, other[r] ?? [value, sure]])) as Record<Reader, Reading>;
+  return { card: "1", row: (row += 2), reads, tally: [0, 0.9], copy: value ? String(value) : "", rowCopy: "", writeIn: false, ...rest };
+}
+const why = (b: ReadBox) => readCleanup([b])[0]!.why;
+
+describe("from the readers to a number", () => {
+  it("takes the digits of what was read, four at the most", () => { expect(["12", " 7 ", "", "0.5", "12345", "a", "x²"].map(readNumber)).toEqual([12, 7, 0, 5, 1234, 0, 0]); });
+
+  it("asks nobody else when the first two are very sure of the same number", () => {
+    const b: ReadBox = { card: "1", row: 1, reads: { clean2: [14, 0.996], count: [14, 0.999] }, tally: [0, 0.9], copy: "14", rowCopy: "", writeIn: false };
+    expect(settled(b)).toBe(true);
+    expect(readCleanup([b])).toEqual([{ value: 14, why: null, sure: 0.9975 }]);
+    expect(settled({ ...b, reads: { clean2: [14, 0.994], count: [14, 0.999] } })).toBe(false);
+    expect(() => answer({ ...b, reads: { clean2: [14, 0.996], count: [4, 0.999] } })).toThrow(/has not read/); // never a guess from two
+  });
+
+  it("asks nobody about a row of the light-pencil search that the first two say is empty", () => {
+    const b = (sure: number, unfound = true, value = 0): ReadBox => ({ card: "1", row: 1, reads: { clean2: [value, sure], count: [value, 0.9999] }, tally: null, copy: "", rowCopy: "", writeIn: false, unfound });
+    expect(readCleanup([b(EMPTY_SURE)])).toEqual([{ value: 0, why: null, sure: 1 - (1 - EMPTY_SURE + 1 - 0.9999) / 2 }]);
+    expect([b(EMPTY_SURE - 0.001), b(EMPTY_SURE, false), b(EMPTY_SURE, true, 1)].map(empty)).toEqual([false, false, false]);
+  });
+
+  it("lets the sure readers outvote a larger number of unsure ones", () => {
+    const unsure: Reading = [7, 0.2];
+    expect(answer(box(2, 0.9, { more: unsure, count: unsure, full: unsure, hard: unsure, crowd: unsure }))).toBe(2);
+  });
+
+  it("never believes 1,000 or more while a reader says less", () => {
+    expect(answer(box(1120, 0.9, { soup: [120, 0.3], marks: [120, 0.5] }))).toBe(120);
+    expect(answer(box(1120, 0.9))).toBe(1120);
+  });
+
+  it("drops a front digit, or a number, that the crossed-out reader is sure is not there", () => {
+    expect(answer(box(112, 0.9, { marks: [12, 0.96] }))).toBe(12);
+    expect(answer(box(112, 0.9, { marks: [12, 0.94] }))).toBe(112);
+    expect(answer(box(5, 0.9, { marks: [0, 0.97] }))).toBe(0);
+    expect(answer(box(12, 0.9, { marks: [112, 0.97] }))).toBe(12);
+  });
+
+  it("takes the count of the tallies when three readers say it too", () => {
+    const three = { more: [10, 0.4], full: [10, 0.4], soup: [10, 0.4] } as const, two = { more: [10, 0.4], full: [10, 0.4] } as const;
+    expect(answer(box(16, 0.9, three, { tally: [10, 0.9] }))).toBe(10);
+    expect(answer(box(16, 0.9, two, { tally: [10, 0.9] }))).toBe(16);
+  });
+
+  it("finds the slashes side by side, never taking a real 1 on the front for the slashes on the back", () => {
+    const side = (name: string, leans: (number | null)[]) => leans.map((lean, row) => ({ side: name, row, lean }));
+    expect([...slashes([...side("1 front", [40, 30, 25, 3, 2, 1]), ...side("1 back", [0, 0])])]).toEqual(["1 front:0", "1 front:1", "1 front:2"]);
+    expect([...slashes([...side("1 front", [86, 1, 2, 0]), ...side("1 back", [40, 40, 40, 40, 40, 40, 2, 1, 0])])].every((k) => k.startsWith("1 back"))).toBe(true);
+    expect(slashes(side("1 front", [40, 40, 24.9, null, null])).size).toBe(0); // three are needed
+    expect(slashes(side("1 front", [40, 40, 40, 0, 0, 0, 0, 0])).size).toBe(0); // and 40% of the lone strokes
+  });
+  it("takes a line down the column for nothing, but keeps a 1 with a tally beside it and a lone long 1", () => {
+    const one = (side: string, row: number, through = true, tally: Reading | null = [0, 0.9]) => ({ side, row, through, tally });
+    expect([...linesDown([one("1 back", 86), one("1 back", 87, true, null), one("1 back", 88, true, [1, 0.95]), one("1 back", 89, false), one("1 back", 90, true, [5, 0.35])])]).toEqual(["1 back:86", "1 back:87", "1 back:90"]);
+    expect(linesDown([one("1 back", 86), one("1 back", 87), one("1 front", 20)]).size).toBe(0);
+  });
+  it("takes the first two readers' word where the box holds no plain ink number, and shows it when they disagree", () => {
+    const b = (clean2: Reading, count: Reading): ReadBox => ({ card: "1", row: 1, reads: { clean2, count }, tally: null, copy: "5", rowCopy: "", writeIn: false, faint: true });
+    expect([b([5, 0.9], [5, 0.9]), b([5, 0.6], [0, 0.9])].map(answer)).toEqual([5, 5]);
+    expect([b([5, 0.999], [5, 0.996]), b([5, 0.9], [5, 0.9]), b([5, 0.6], [0, 0.9])].map(why)).toEqual([null, "tally or mark", "readers disagree"]);
+    const all = Array.from({ length: MOST_SHOWN + 5 }, (_, i) => ({ ...b([5, 0.95 - i / 1000], [5, 0.9]), row: i }));
+    expect(readCleanup(all).map((a, i) => (a.why ? i : -1)).filter((i) => i >= 0)).toEqual(Array.from({ length: MOST_SHOWN }, (_, i) => i + 5)); // the doubtful ones first
+  });
+  it("reads a slash in a card full of slashes as nothing", () => { expect(answer(box(1, 0.99, {}, { slash: true }))).toBe(0); });
+});
+
+describe("what a person looks at", () => {
+  it("knows sums and notes, however the copy spells them", () => {
+    for (const t of ["50+12", "0.5", "50+", "50 t", "+50", "1/2", "~30", "20?", "a lot", "$ \\frac{1}{2} $", "SOT", "20x", "=40", "4 or 5", "3d02", "20/17", "$ e^{+} $"]) expect(why(box(5, 0.9999, {}, { copy: t })), t).toBe("sum or note");
+    for (const t of ["12 toys", "$ 7 $", "27", "/", "+", "||||", "1111 11", "SO", "11x", "1/1", "socks 2"]) expect(isNote(t), t).toBe(false);
+    expect(why(box(5, 0.9999, {}, { rowCopy: "Straws 12+28" }))).toBe("sum or note");
+  });
+
+  it("shows signs that do not fit the number, even when every reader is sure", () => {
+    expect(why(box(10, 0.9999, {}, { copy: "210" }))).toBe("a digit in front");
+    expect(why(box(10, 0.9999, {}, { copy: "110" }))).toBe(null);
+    expect(why(box(1, 0.9999, {}, { tally: [7, 0.95] }))).toBe("one with tallies");
+    expect(why(box(4, 0.9999, {}, { tally: [12, 0.995] }))).toBe("tallies do not fit");
+    expect(why(box(4, 0.9999, {}, { tally: [9, 0.995] }))).toBe(null); // the counter says five too many on lone numbers
+    expect(why(box(120, 0.9999, {}, { copy: "" }))).toBe("100 not in the copy");
+    expect(why(box(112, 0.9999, {}, { copy: "12" }))).toBe("copy is shorter");
+    expect(why(box(5, 0.9999, {}, { copy: "5 socks" }))).toBe("word");
+    expect(why(box(5, 0.9999, {}, { copy: "5 socks", writeIn: true }))).toBe(null);
+  });
+
+  it("shows tallies and marks only when the readers are not sure, and plain numbers only when they strongly disagree", () => {
+    expect(why(box(7, 0.99, {}, { copy: "|||| ||" }))).toBe("tally or mark");
+    expect(why(box(7, 0.9999, {}, { copy: "|||| ||" }))).toBe(null);
+    expect(why(box(6, 0.97, {}, { copy: "6." }))).toBe("tally or mark");
+    expect(why(box(6, 0.97))).toBe(null);
+    expect(why(box(6, 0.97, { full: [8, 0.9], hard: [8, 0.9] }))).toBe("readers disagree");
+    expect(why(box(10, 0.999, { count: [210, 0.985] }, { copy: "110" }))).toBe("readers disagree"); // "~10"
+    expect(why(box(10, 0.999, { count: [210, 0.6] }, { copy: "110" }))).toBe(null);
+    expect(why(box(10, 0.999, { count: [110, 0.985] }, { copy: "110" }))).toBe(null);
+  });
+
+  it("sees one number written over two rows", () => {
+    const a = box(40, 0.97), b = { ...box(40, 0.97), row: a.row + 1 };
+    expect(readCleanup([a, b]).map((x) => x.why)).toEqual(["tally or mark", "tally or mark"]);
+    expect(readCleanup([a, { ...b, card: "2" }]).map((x) => x.why)).toEqual([null, null]);
+  });
+
+  it(`stops at ${MOST_SHOWN} a cleanup, the most doubtful first, with notes counted in and strong disagreements on top`, () => {
+    const marks = Array.from({ length: 60 }, (_, i) => box(7, 0.9 + i / 1000, {}, { copy: "|||| ||" })), notes = Array.from({ length: 5 }, () => box(5, 0.9999, {}, { copy: "50+" }));
+    const split = box(6, 0.97, { full: [8, 0.9], hard: [8, 0.9] }), out = readCleanup([...marks, ...notes, split]);
+    expect(out.map((x) => x.why === "tally or mark")).toEqual([...marks.map((_, i) => i < MOST_SHOWN - 5), ...notes.map(() => false), false]);
+    expect(out.at(-1)!.why).toBe("readers disagree");
+  });
+
+  it("shows a write-in row that names several things, or names one without a number, within the limit", () => {
+    const b = (v: number, more: Partial<ReadBox>): ReadBox => ({ card: "1", row: 110, reads: { clean2: [v, 0.999], count: [v, 0.999] }, tally: null, copy: "", rowCopy: "", writeIn: true, faint: true, ...more });
+    expect(readCleanup([b(1, { things: 101, named: 2 })])[0]).toMatchObject({ value: 1, why: "sum or note" });
+    expect(readCleanup([b(1, { things: 1, named: 1 })])[0]).toMatchObject({ value: 1, why: null });
+    expect(readCleanup([b(0, { things: 2, named: 2 })])[0]).toMatchObject({ value: 2, why: "word" });
+    expect(readCleanup([b(0, {})])[0]).toMatchObject({ value: 0, why: null });
+    const words = Array.from({ length: MOST_SHOWN }, () => b(0, { things: 1, named: 1 })), tally = { ...b(5, {}), copy: "5", reads: { clean2: [5, 0.9], count: [5, 0.9] } } as ReadBox;
+    expect(readCleanup([tally])[0]!.why).toBe("tally or mark");
+    expect(readCleanup([...words, tally]).at(-1)!.why).toBe(null);
+  });
+});
