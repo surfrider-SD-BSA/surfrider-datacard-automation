@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanWriteIn, WRITE_IN_ROWS, writeInItems } from "../src/lib/writeins";
+import { cleanWriteIn, thingsIn, WRITE_IN_ROWS, writeInItems, writeInRegion } from "../src/lib/writeins";
 
 // What Apple Vision read in real write-in rows (out/exp/writein/v40.json, 18 Dec).
 describe("cleanWriteIn", () => {
@@ -19,6 +19,17 @@ describe("cleanWriteIn", () => {
     // What the phone read on the 6.20 scan, card 2.
     expect(cleanWriteIn(["(write in: String, sandpaper confet!"])).toBe("String, sandpaper confet!");
     expect(cleanWriteIn(["other (wite-in): Frurf Scraps"])).toBe("Frurf Scraps");
+  });
+  it("takes N/A, none and half a TOTAL for nothing written", () => {
+    expect(["NIA", "N/A", "none", "TAL"].map((t) => cleanWriteIn([t]))).toEqual(["", "", "", ""]);
+    expect(cleanWriteIn(["tall candle"])).toBe("tall candle");
+  });
+  it("stops at the heading below a row, but not at the foot of the page", () => {
+    const page = { width: 1700, height: 2200 }, below = (y: number) => { const r = writeInRegion({ x: 1500, y, width: 100, height: 60 }, { x: 900, y, width: 600, height: 60 }, page); return r.y + r.height - (y + 60); };
+    expect([below(1400), below(2020)]).toEqual([54, 90]);
+  });
+  it("counts the things named, one each where no number stands beside them", () => {
+    expect(["PAINT ROLLER", "concrete - 1", "ear plugs, hair piece, sack", "Foam, Plastic 2", ""].map(thingsIn)).toEqual([1, 1, 3, 3, 0]);
   });
 });
 

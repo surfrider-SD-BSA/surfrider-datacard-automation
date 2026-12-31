@@ -71,7 +71,7 @@ import {
   type Reader,
 } from "./lib/reader-rules";
 import { fillTemplate, suggestFilename } from "./lib/xlsx";
-import { cleanWriteIn, WRITE_IN_ROWS, writeInItems } from "./lib/writeins";
+import { cleanWriteIn, thingsIn, WRITE_IN_ROWS, writeInItems } from "./lib/writeins";
 import type { ExtractedCard as ExportCard, TrainingBox } from "./lib/xlsx";
 
 // ---------------------------------------------------------------------------
@@ -194,6 +194,8 @@ const state = {
   handBoxes: new Map<string, ReadBox>(),
   /** Their answers once every box is read (`handFinish`): then nothing above has a say any more. */
   hand: null as Map<string, BoxAnswer> | null,
+  /** What the phone's text reader made of the write-in rows, keyed "card:row" (`writeInTexts`). */
+  written: new Map<string, string>(),
   /** The boxes a person settled before this reading, keyed "card:row" (`ProcessParams.typed`). */
   typed: new Set<string>(),
 };
@@ -485,6 +487,7 @@ async function process(params: ProcessParams) {
   state.middle.clear();
   state.tally.clear();
   state.handBoxes.clear();
+  state.written.clear();
   state.hand = null;
   progress("done", 1);
 
@@ -626,7 +629,7 @@ function tallyStripBoxes() {
 function writeInAreas() {
   return state.cards.flatMap((card) =>
     card.cells
-      .filter((cell) => cell.writeIn && cell.hasValue)
+      .filter((cell) => cell.writeIn && (cell.hasValue || cell.unfound))
       .map((cell) => {
         const w = cell.writeIn!;
         return {
@@ -644,11 +647,11 @@ function writeInAreas() {
  * for the rows where something was written.
  */
 function writeInTexts(params: { reads: [number, number, string[]][] }) {
-  return {
-    writeIns: params.reads
-      .map(([card, row, lines]) => [card, row, cleanWriteIn(lines)] as [number, number, string])
-      .filter(([, , text]) => text.length > 0),
-  };
+  const writeIns = params.reads
+    .map(([card, row, lines]) => [card, row, cleanWriteIn(lines)] as [number, number, string])
+    .filter(([, , text]) => text.length > 0);
+  state.written = new Map(writeIns.map(([card, row, text]) => [`${card}:${row}`, text]));
+  return { writeIns };
 }
 
 /**
@@ -772,6 +775,11 @@ function handFinish(params: { detail?: boolean }) {
   );
   for (const b of boxes) b.slash = nothing.has(`${sideOf(b)}:${b.row}`);
   const answers = readCleanup(boxes);
+  boxes.forEach((b, i) => {
+    // "paint roller" and no number: the sheets count one of each thing. A person looks, as at every note.
+    const things = answers[i]!.value === 0 ? thingsIn(state.written.get(`${b.card}:${b.row}`) ?? "") : 0;
+    if (things > 0) answers[i] = { value: things, why: "word", sure: 0 };
+  });
   state.hand = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, answers[i]!]));
   for (const card of state.cards) {
     for (const cell of card.cells) {

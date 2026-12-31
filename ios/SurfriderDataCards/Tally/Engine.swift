@@ -324,13 +324,14 @@ final class Engine: NSObject, ObservableObject {
             // Stay on the list whatever this reading finds (`ProcessParams.typed` in src/engine.ts).
             "typed": typed.map { [$0.card, $0.row] },
         ] as [String: Any])
+        // Before the handwriting readers: a thing named with no number beside it is one of them (`handFinish`).
+        await readWriteIns(on: &result)
         // The handwriting readers' numbers stand on their own. Should they fail, the scan is read as it was before them.
         if hand, let cards = try? await handReading() {
             result.cards = cards
         } else {
             await secondOpinion(on: &result)
         }
-        await readWriteIns(on: &result)
         return result
     }
 
