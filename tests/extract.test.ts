@@ -63,6 +63,20 @@ describe("cells carry their own crop, not the page", () => {
     expect(found.rowCut).toEqual(cutRow(light, cell, rightColumnStart(map.cells)));
   });
 
+  it("finds a tally against the printed name, and not the name itself", () => {
+    const cell = map.cells.find((c) => c.row !== row && c.column === "left" && !WRITE_IN_ROWS.has(c.row))!, blank = { ...page, data: new Uint8Array(page.data.length).fill(248) };
+    const down = (g: GrayImage, x: number, y0: number, y1: number, grey: number) => { for (let y = y0; y < y1; y++) for (let dx = 0; dx < 3; dx++) g.data[y * g.width + x + dx] = grey; };
+    const end = Math.round(cell.tally.x), top = Math.round(cell.total.y + cell.total.height * 0.3), foot = Math.round(cell.total.y + cell.total.height * 0.7);
+    for (const x of [end - 60, end - 48, end - 36, end - 24]) down(blank, x, top, foot, 30); // the name
+    const scan = { ...blank, data: page.data.slice() };
+    for (const x of [end - 60, end - 48, end - 36, end - 24]) down(scan, x + 3, top + 2, foot + 2, 60); // a little off, as scans are
+    const handed = () => cellsForSide(scan, 7, map, "front", null, true, blank).some((c) => c.row === cell.row);
+    expect(handed()).toBe(false);
+    down(scan, end - 12, top - 3, foot + 3, 215);
+    expect(handed()).toBe(true);
+    expect(cellsForSide(scan, 7, map, "front", null, true).some((c) => c.row === cell.row)).toBe(false); // without the blank card nobody looks there
+  });
+
   it("keeps a crop far smaller than the page", () => {
     const kept = found[0]!.image;
     expect(kept.width).toBeLessThan(page.width);

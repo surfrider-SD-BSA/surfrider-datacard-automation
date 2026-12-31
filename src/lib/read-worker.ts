@@ -23,12 +23,12 @@ type Init = {
 };
 type Page = { type: "page"; pageNumber: number; image: GrayImage; rows: boolean };
 
-let refs: { targets: ReturnType<typeof referenceTargets>; maps: Init["maps"]; digits: DigitModel | null } | null = null;
+let refs: { images: Init["images"]; targets: ReturnType<typeof referenceTargets>; maps: Init["maps"]; digits: DigitModel | null } | null = null;
 
 self.onmessage = (e: MessageEvent<Init | Page>) => {
   const msg = e.data;
   if (msg.type === "init") {
-    refs = { targets: referenceTargets(msg.images, msg.maps), maps: msg.maps, digits: msg.digits };
+    refs = { images: msg.images, targets: referenceTargets(msg.images, msg.maps), maps: msg.maps, digits: msg.digits };
     self.postMessage({ type: "ready" });
     return;
   }
@@ -45,7 +45,7 @@ self.onmessage = (e: MessageEvent<Init | Page>) => {
         bannerOverlap: registered.bannerOverlap,
         ruleOverlap: registered.ruleOverlap,
         cells: registered.trusted
-          ? cellsForSide(registered.image, msg.pageNumber, refs.maps[registered.side], registered.side, refs.digits, msg.rows)
+          ? cellsForSide(registered.image, msg.pageNumber, refs.maps[registered.side], registered.side, refs.digits, msg.rows, refs.images[registered.side])
           : [],
       },
     });

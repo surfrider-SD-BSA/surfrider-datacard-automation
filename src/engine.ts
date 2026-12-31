@@ -459,7 +459,7 @@ async function process(params: ProcessParams) {
       bannerOverlap: registered.bannerOverlap,
       ruleOverlap: registered.ruleOverlap,
       cells: registered.trusted
-        ? cellsForSide(registered.image, pageNumber, refs.maps[registered.side], registered.side, refs.digits, rows)
+        ? cellsForSide(registered.image, pageNumber, refs.maps[registered.side], registered.side, refs.digits, rows, refs.images[registered.side])
         : [],
     });
   });
@@ -722,7 +722,7 @@ function handStart() {
     for (const cell of card.cells) {
       if (!cell.rowCut) throw new Error("the scan was read without its rows");
       state.handBoxes.set(`${card.cardNumber}:${cell.row}`, {
-        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: "", rowCopy: "", writeIn: false, unfound: !!cell.unfound,
+        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: "", rowCopy: "", writeIn: false, unfound: !!cell.unfound, faint: !cell.hasValue,
       });
     }
   }
@@ -755,12 +755,12 @@ function handReads(params: { reader: Reader | "tallycount" | "copy" | "copyrow";
 
 /**
  * After the first two readers: the boxes they do not settle, which the other
- * eight read, and those the tallies are counted and the writing copied of, which
+ * eight read (not the `faint` ones, those are the first two's alone), and those the tallies are counted and the writing copied of, which
  * is every box that is not `empty`.
  */
 function handUnsettled() {
   const all = [...state.handBoxes.values()], at = (b: ReadBox) => [Number(b.card), b.row];
-  return { boxes: all.filter((b) => !settled(b) && !empty(b)).map(at), check: all.filter((b) => !empty(b)).map(at) };
+  return { boxes: all.filter((b) => !settled(b) && !b.faint).map(at), check: all.filter((b) => !empty(b)).map(at) };
 }
 
 /**
@@ -771,7 +771,7 @@ function handUnsettled() {
 function handFinish(params: { detail?: boolean }) {
   const boxes = [...state.handBoxes.values()];
   const cellOf = (b: ReadBox) => findCell(Number(b.card), b.row)!, sideOf = (b: ReadBox) => `${b.card} ${cellOf(b).side}`;
-  const ones = boxes.filter((b) => answer(b) === 1).map((b) => ({ side: sideOf(b), row: b.row, tally: b.tally?.[0] ?? null, cut: cellOf(b).rowCut! }));
+  const ones = boxes.filter((b) => answer(b) === 1).map((b) => ({ side: sideOf(b), row: b.row, tally: b.tally, cut: cellOf(b).rowCut! }));
   const nothing = new Set([
     ...slashes(ones.map((o) => ({ ...o, lean: pictures.strokeLean(pictures.boxOf(o.cut)) }))),
     ...linesDown(ones.map((o) => ({ ...o, through: pictures.strokeThrough(o.cut) }))),
@@ -780,7 +780,9 @@ function handFinish(params: { detail?: boolean }) {
   const answers = readCleanup(boxes);
   boxes.forEach((b, i) => {
     // "paint roller" and no number: the sheets count one of each thing. A person looks, as at every note.
-    const things = answers[i]!.value === 0 ? thingsIn(state.written.get(`${b.card}:${b.row}`) ?? "") : 0;
+    // Light pencil the phone's text reader misses ("champagne top") is often in the copy of the row.
+    const text = state.written.get(`${b.card}:${b.row}`) || (WRITE_IN_ROWS.has(b.row) ? cleanWriteIn(b.rowCopy.split("\n")) : "");
+    const things = answers[i]!.value === 0 ? thingsIn(text) : 0;
     if (things > 0) answers[i] = { value: things, why: "word", sure: 0 };
   });
   state.hand = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, answers[i]!]));

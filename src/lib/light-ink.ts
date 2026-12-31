@@ -14,8 +14,11 @@ import type { GrayImage } from "./image";
  * It lets a good many empty rows through as well, a quarter of them: a smudge,
  * the row below reaching in. That is only good enough because the handwriting
  * readers look at each and say there is nothing.
+ *
+ * `printed` marks what the blank card has there (`printedOn`): that is not ink,
+ * so a tally drawn right up against the printed name can be looked for too.
  */
-export function tallestPenMark({ width: W, height: H, data }: GrayImage): number {
+export function tallestPenMark({ width: W, height: H, data }: GrayImage, printed?: Uint8Array): number {
   if (W < 8 || H < 8) return 0;
   const smooth = new Float32Array(W * H), at = (x: number, y: number) => data[Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))]!;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -25,11 +28,15 @@ export function tallestPenMark({ width: W, height: H, data }: GrayImage): number
   }
   // The paper of a column: the lighter part of it and of the 12 columns on either side.
   const lighter = (values: Float32Array) => values.sort()[Math.floor(values.length * 0.6)]!;
-  const columns = Float32Array.from({ length: W }, (_, x) => lighter(Float32Array.from({ length: H }, (_, y) => smooth[y * W + x]!)));
+  const columns = Float32Array.from({ length: W }, (_, x) => {
+    const clear: number[] = [];
+    for (let y = 0; y < H; y++) if (!printed?.[y * W + x]) clear.push(smooth[y * W + x]!);
+    return lighter(Float32Array.from(clear.length ? clear : { length: H }, (v, y) => (clear.length ? (v as number) : smooth[y * W + x]!)));
+  });
   const paper = columns.map((_, x) => lighter(columns.slice(Math.max(0, x - 12), Math.min(W, x + 13))));
 
   const ink = new Uint8Array(W * H);
-  for (let i = 0; i < ink.length; i++) ink[i] = paper[i % W]! - smooth[i]! > DEPTH ? 1 : 0;
+  for (let i = 0; i < ink.length; i++) ink[i] = !printed?.[i] && paper[i % W]! - smooth[i]! > DEPTH ? 1 : 0;
   for (let y = 0; y < H; y++) { // a printed line across
     let n = 0;
     for (let x = 0; x < W; x++) n += ink[y * W + x]!;
@@ -67,3 +74,35 @@ export function tallestPenMark({ width: W, height: H, data }: GrayImage): number
   return tallest;
 }
 const DEPTH = 6;
+
+/**
+ * Where a piece of a card is covered by print: `blank` is the same piece of the
+ * blank card, with `ROOM` pixels more on every side, since a straightened scan
+ * lies a few pixels off it here and there. The place that covers the most of
+ * the scan's black is taken, and grown by `GROW` pixels for the letters' soft
+ * edges.
+ */
+export function printedOn(scan: GrayImage, blank: GrayImage): Uint8Array {
+  const { width: W, height: H } = scan, wide = W + 2 * ROOM, print = new Uint8Array(wide * (H + 2 * ROOM));
+  if (blank.width !== wide || blank.height !== H + 2 * ROOM) throw new Error("the blank card's piece must be ROOM larger on every side");
+  for (let i = 0; i < print.length; i++) print[i] = blank.data[i]! < 170 ? 1 : 0;
+  const black: number[] = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (scan.data[y * W + x]! < BLACK) black.push((y + ROOM) * wide + x + ROOM);
+  let best = 0, most = -1;
+  for (let v = -ROOM; v <= ROOM; v++) for (let u = -ROOM; u <= ROOM; u++) {
+    const by = v * wide + u;
+    let n = 0;
+    for (const i of black) n += print[i + by]!;
+    n -= 0.001 * (Math.abs(u) + Math.abs(v));
+    if (n > most) { most = n; best = by; }
+  }
+  const out = new Uint8Array(W * H);
+  for (let y = -GROW; y < H + GROW; y++) for (let x = -GROW; x < W + GROW; x++) {
+    if (!print[(y + ROOM) * wide + x + ROOM + best]) continue;
+    for (let v = Math.max(0, y - GROW); v <= Math.min(H - 1, y + GROW); v++) out.fill(1, v * W + Math.max(0, x - GROW), v * W + Math.min(W, x + GROW + 1));
+  }
+  return out;
+}
+export const ROOM = 8;
+const GROW = 3;
+const BLACK = 130;

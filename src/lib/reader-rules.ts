@@ -30,12 +30,20 @@ export interface ReadBox {
   slash?: boolean;
   /** Only the search for light pencil offered this row (`ExtractedCell.unfound`). */
   unfound?: boolean;
+  /**
+   * No plain ink number in the box: light pencil, or only tallies beside it. The
+   * eight that vote were taught boxes with a number; six of them call one in
+   * five of these rows empty. The first two readers' word is taken: `clean2` has
+   * 74 of 740 wrong where the vote had 105 (31 December 2026).
+   */
+  faint?: boolean;
 }
 export type Why = "sum or note" | "word" | "a digit in front" | "one with tallies" | "tallies do not fit" | "100 not in the copy" | "copy is shorter" | "readers disagree" | "tally or mark";
 /** `sure`: how much of the readers' belief is on the number, 0 to 1. */
 export interface BoxAnswer { value: number; why: Why | null; sure: number }
 
 const VOTE: readonly Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2"];
+const FIRST: readonly Reader[] = ["clean2", "count"];
 const DOUBT: readonly Reader[] = ["marks", "full", "hard", "bigrow", "soup", "crowd", "soup4"];
 const TALLY: readonly Reader[] = ["more", "count", "marks", "full", "hard", "bigrow", "soup"];
 const SURE = 0.995;
@@ -80,7 +88,7 @@ function surest(b: ReadBox, who: readonly Reader[]): number {
 
 export function answer(b: ReadBox): number {
   if (b.slash || empty(b)) return 0;
-  if (settled(b)) return get(b, "clean2")[0];
+  if (settled(b) || b.faint) return get(b, "clean2")[0];
   let v = surest(b, VOTE);
   if (v >= 1000) { // never believed: the readers that say less decide
     const small = VOTE.filter((r) => get(b, r)[0] < 1000);
@@ -188,13 +196,19 @@ function digitInFront(b: ReadBox, ours: number): boolean {
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
-  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, settled(b) || empty(b) ? ["clean2", "count"] : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
+  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
   let always = 0;
   boxes.forEach((b, i) => {
     if (empty(b)) return;
     const v = values[i]!, sign = mustSee(b, v);
     if (sign) { out[i]!.why = sign; always++; return; }
     if (settled(b)) return;
+    if (b.faint) {
+      const d = doubt(b, FIRST, v);
+      if (d > 0.6) out[i]!.why = "readers disagree";
+      else if (d > 0.01) line.push({ i, doubt: d });
+      return;
+    }
     const d = doubt(b, DOUBT, v);
     if (d > 0.2 || digitInFront(b, v)) out[i]!.why = "readers disagree";
     const twoRows = v >= 10 && [-1, 1].some((s) => at.get(`${b.card}:${b.row + s}`) === v); // one number written big over two rows
@@ -209,12 +223,12 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
  * A line down the TOTAL column, drawn by hand for "nothing here" or left by the
  * scanner: the readers take the piece in each box for a 1. `through` is
  * `strokeThrough` of the boxes read as 1, `tally` the count of their tallies. Not
- * a number where at least three boxes of a side have it, unless there are tallies
- * beside it. Gives "side:row". On 28 cleanups: four cards, and no real 1.
+ * a number where at least three boxes of a side have it, unless there are surely
+ * tallies beside it (a line alone is counted 5, a third sure). Gives "side:row". On 28 cleanups: four cards, and no real 1.
  */
-export function linesDown(ones: readonly { side: string; row: number; through: boolean; tally: number | null }[]): Set<string> {
+export function linesDown(ones: readonly { side: string; row: number; through: boolean; tally: Reading | null }[]): Set<string> {
   const lines = ones.filter((o) => o.through), out = new Set<string>();
-  for (const { side, row, tally } of lines) if (!tally && lines.filter((o) => o.side === side).length >= 3) out.add(`${side}:${row}`);
+  for (const { side, row, tally } of lines) if (!(tally && tally[0] > 0 && tally[1] >= 0.9) && lines.filter((o) => o.side === side).length >= 3) out.add(`${side}:${row}`);
   return out;
 }
 

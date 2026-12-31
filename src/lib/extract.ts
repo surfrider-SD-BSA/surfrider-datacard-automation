@@ -15,7 +15,7 @@ import { boxMarked, cropGray, marksIn, stripMarked, tallestMark } from "./marks"
 import { countBoxTally, countTally, salvageCount, TWO_UPRIGHTS } from "./tally";
 import type { CardPages, PageForPairing } from "./register";
 import { RECONCILE_DEFAULTS } from "./reading";
-import { tallestPenMark } from "./light-ink";
+import { printedOn, ROOM, tallestPenMark } from "./light-ink";
 import { cutRow, rightColumnStart, type RowCut } from "./reader-pictures";
 import { itemForRow, type CardSide } from "./taxonomy";
 import { WRITE_IN_ROWS, writeInRegion } from "./writeins";
@@ -506,6 +506,19 @@ function maybeWritten(cut: RowCut, row: number): boolean {
 }
 const PEN_MARK = 0.2;
 
+/**
+ * Whether there is a mark against or over the printed name, where many a tally
+ * starts and `maybeWritten` does not look. Of 7,500 rows with nothing else in
+ * them on six cleanups it offers 300, with 16 tallies among them, 7 of which the
+ * person who typed the sheet had missed as well.
+ */
+function besideName(cut: RowCut, blank: RowCut, column: string): boolean {
+  const x = column === "left" ? 96 : ROOM; // past the card's own line down the left
+  const at = { x, y: cut.top + 4, width: Math.min(cut.left - 6, cut.tallies[0] + 60) - x, height: cut.high - 8 }, piece = cropGray(cut.row, at);
+  const print = printedOn(piece, cropGray(blank.row, { x: at.x - ROOM, y: at.y - ROOM, width: at.width + 2 * ROOM, height: at.height + 2 * ROOM }));
+  return tallestPenMark(piece, print) >= PEN_MARK;
+}
+
 export function cellsForSide(
   image: GrayImage,
   pageNumber: number,
@@ -521,6 +534,8 @@ export function cellsForSide(
   model: DigitModel | null = null,
   /** Keep each written-in box's whole row as well (`rowCut`). */
   keepRows = false,
+  /** The blank card's same side, straightened as `image` is: with it, light pencil is also looked for beside and over the printed names. */
+  blank: GrayImage | null = null,
 ): ExtractedCell[] {
   const out: ExtractedCell[] = [];
   const rightStart = keepRows ? rightColumnStart(map.cells) : 0;
@@ -773,7 +788,7 @@ export function cellsForSide(
       const item = itemForRow(cell.row);
       if (!item || found.has(cell.row) || excluded(map, cell.total)) continue;
       const rowCut = cutRow(image, cell, rightStart);
-      if (!maybeWritten(rowCut, cell.row)) continue;
+      if (!maybeWritten(rowCut, cell.row) && !(blank && besideName(rowCut, cutRow(blank, cell, rightStart), cell.column))) continue;
       const region = cropRegion(cell.total, cell.tally, image), rect = rebase(cell.total, region), tallyRect = rebase(cell.tally, region);
       const top = Math.min(rect.y, tallyRect.y);
       out.push({

@@ -58,9 +58,16 @@ describe("from the readers to a number", () => {
     expect(slashes(side("1 front", [40, 40, 40, 0, 0, 0, 0, 0])).size).toBe(0); // and 40% of the lone strokes
   });
   it("takes a line down the column for nothing, but keeps a 1 with a tally beside it and a lone long 1", () => {
-    const one = (side: string, row: number, through = true, tally: number | null = 0) => ({ side, row, through, tally });
-    expect([...linesDown([one("1 back", 86), one("1 back", 87, true, null), one("1 back", 88, true, 1), one("1 back", 89, false)])]).toEqual(["1 back:86", "1 back:87"]);
+    const one = (side: string, row: number, through = true, tally: Reading | null = [0, 0.9]) => ({ side, row, through, tally });
+    expect([...linesDown([one("1 back", 86), one("1 back", 87, true, null), one("1 back", 88, true, [1, 0.95]), one("1 back", 89, false), one("1 back", 90, true, [5, 0.35])])]).toEqual(["1 back:86", "1 back:87", "1 back:90"]);
     expect(linesDown([one("1 back", 86), one("1 back", 87), one("1 front", 20)]).size).toBe(0);
+  });
+  it("takes the first two readers' word where the box holds no plain ink number, and shows it when they disagree", () => {
+    const b = (clean2: Reading, count: Reading): ReadBox => ({ card: "1", row: 1, reads: { clean2, count }, tally: null, copy: "5", rowCopy: "", writeIn: false, faint: true });
+    expect([b([5, 0.9], [5, 0.9]), b([5, 0.6], [0, 0.9])].map(answer)).toEqual([5, 5]);
+    expect([b([5, 0.999], [5, 0.996]), b([5, 0.9], [5, 0.9]), b([5, 0.6], [0, 0.9])].map(why)).toEqual([null, "tally or mark", "readers disagree"]);
+    const all = Array.from({ length: MOST_SHOWN + 5 }, (_, i) => ({ ...b([5, 0.95 - i / 1000], [5, 0.9]), row: i }));
+    expect(readCleanup(all).map((a, i) => (a.why ? i : -1)).filter((i) => i >= 0)).toEqual(Array.from({ length: MOST_SHOWN }, (_, i) => i + 5)); // the doubtful ones first
   });
   it("reads a slash in a card full of slashes as nothing", () => { expect(answer(box(1, 0.99, {}, { slash: true }))).toBe(0); });
 });
