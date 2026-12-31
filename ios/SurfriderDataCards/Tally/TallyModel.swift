@@ -390,21 +390,24 @@ final class TallyModel: ObservableObject {
         pendingRestore = nil
         guard draft.matches(scan) else { return }
 
-        values = draft.values
         writeIns = draft.writeIns ?? [:]
-        // A restored draft is a person's work, except the boxes it records as
-        // still the tool's reading: those stay machine-read, so a draft picked up
-        // halfway does not turn the boxes nobody reached into checked ones. Only
-        // where the saved value still matches what the tool read.
-        untouched = [:]
-        let unchecked = draft.unchecked.map(Set.init)
-        for flat in allCells {
-            guard let prefill = flat.cell.prefill, values[flat.key] == prefill.value else { continue }
-            // An older draft did not record them: then only the boxes taken as
-            // read, which were on no list to work through.
-            if unchecked?.contains(flat.key) ?? prefill.takenAsRead {
-                untouched[flat.key] = prefill
-            }
+        // An older draft did not record which boxes nobody had checked: then only
+        // the ones taken as read, which were on no list to work through.
+        let unchecked = draft.unchecked.map(Set.init) ?? Set(allCells.filter {
+            $0.cell.prefill?.takenAsRead == true && $0.cell.prefill?.value == draft.values[$0.key]
+        }.map(\.key))
+        keepChecked(draft.values, unchecked: unchecked)
+    }
+
+    /// Put a person's numbers from before over a new reading of the same cards.
+    ///
+    /// Only theirs. A box nobody had checked keeps what was read now: the two
+    /// readings can come from different readers (HandReaders.available), and an
+    /// old guess put back would go out as a number somebody entered.
+    private func keepChecked(_ before: [CellKey: Int], unchecked: Set<CellKey>) {
+        for (key, value) in before where !unchecked.contains(key) {
+            values[key] = value
+            untouched.removeValue(forKey: key)
         }
     }
 
@@ -536,10 +539,7 @@ final class TallyModel: ObservableObject {
             && zip(before, after).allSatisfy { $0.cardNumber == $1.cardNumber && pagesOf($0) == pagesOf($1) }
         guard samePairing else { return false }
 
-        for (key, value) in keptValues where key.card <= before.count {
-            values[key] = value
-            if keptUntouched[key] == nil { untouched.removeValue(forKey: key) }
-        }
+        keepChecked(keptValues.filter { $0.key.card <= before.count }, unchecked: Set(keptUntouched.keys))
         seen.formUnion(keptSeen)
         writeIns = keptWriteIns.filter { $0.key.card <= before.count }
         startIndex = cells.firstIndex { $0.key.card > before.count } ?? 0

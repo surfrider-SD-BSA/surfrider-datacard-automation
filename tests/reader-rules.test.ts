@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answer, isNote, MOST_SHOWN, readCleanup, readNumber, settled, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+import { answer, isNote, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
 
 const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks", "soup4"];
 let row = 0;
@@ -44,6 +44,13 @@ describe("from the readers to a number", () => {
     expect(answer(box(16, 0.9, two, { tally: [10, 0.9] }))).toBe(16);
   });
 
+  it("finds the slashes side by side, never taking a real 1 on the front for the slashes on the back", () => {
+    const side = (name: string, leans: (number | null)[]) => leans.map((lean, row) => ({ side: name, row, lean }));
+    expect([...slashes([...side("1 front", [40, 30, 25, 3, 2, 1]), ...side("1 back", [0, 0])])]).toEqual(["1 front:0", "1 front:1", "1 front:2"]);
+    expect([...slashes([...side("1 front", [86, 1, 2, 0]), ...side("1 back", [40, 40, 40, 40, 40, 40, 2, 1, 0])])].every((k) => k.startsWith("1 back"))).toBe(true);
+    expect(slashes(side("1 front", [40, 40, 24.9, null, null])).size).toBe(0); // three are needed
+    expect(slashes(side("1 front", [40, 40, 40, 0, 0, 0, 0, 0])).size).toBe(0); // and 40% of the lone strokes
+  });
   it("reads a slash in a card full of slashes as nothing", () => { expect(answer(box(1, 0.99, {}, { slash: true }))).toBe(0); });
 });
 

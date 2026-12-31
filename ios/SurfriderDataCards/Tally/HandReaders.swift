@@ -101,18 +101,30 @@ actor HandReader {
         guard let folder = HandReaders.folder else { throw EngineError.failed("the readers are not in the app") }
         self.folder = folder
         reader = try CardReader(model: folder, fixed: folder.appendingPathComponent("fixed.json"))
+        reader.mayGoOn = { OnScreen.now.here }
     }
 
-    func use(_ pass: HandReaders.Pass) throws {
-        try reader.use(pass.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: folder.appendingPathComponent($0.key), half: true), share: $0.value) })
+    func use(_ pass: HandReaders.Pass) async throws {
+        try await onScreen {
+            try reader.use(pass.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: folder.appendingPathComponent($0.key), half: true), share: $0.value) })
+        }
+    }
+
+    /// iOS stops an app that uses the graphics chip while it is not on the screen: wait until it is, and do the piece
+    /// of work again if the app left the screen in the middle of it. Any other failure is a failure.
+    private func onScreen<T>(_ work: () throws -> T) async throws -> T {
+        while true {
+            await OnScreen.shared.wait()
+            let left = OnScreen.now.left
+            do { return try work() } catch { if OnScreen.now.left == left { throw error } }
+        }
     }
 
     func read(_ pass: HandReaders.Pass, gray: Data, width: Int, height: Int) async throws -> [Answer] {
         var out: [Answer] = []
         for start in stride(from: 0, to: gray.count, by: width * height) {
-            // iOS stops an app that uses the graphics chip while it is not on the screen: wait there until it is.
-            await OnScreen.shared.wait()
-            let a = try reader.read([UInt8](gray[start ..< start + width * height]), width: width, height: height, most: pass.most)
+            let picture = [UInt8](gray[start ..< start + width * height])
+            let a = try await onScreen { try reader.read(picture, width: width, height: height, most: pass.most) }
             out.append(Answer(text: a.text, sure: a.sure))
         }
         return out
@@ -124,18 +136,29 @@ actor HandReader {
 @MainActor
 final class OnScreen {
     static let shared = OnScreen()
-    private var here = true
+
+    /// The same, to be asked from any thread, in the middle of the work.
+    final class Now: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isHere = true, timesLeft = 0
+        var here: Bool { lock.withLock { isHere } }
+        /// How many times the app has left the screen.
+        var left: Int { lock.withLock { timesLeft } }
+        fileprivate func set(_ here: Bool) { lock.withLock { if isHere, !here { timesLeft += 1 }; isHere = here } }
+    }
+    nonisolated static let now = Now()
+
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
     private init() {
-        here = UIApplication.shared.applicationState == .active
+        Self.now.set(UIApplication.shared.applicationState == .active)
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { self.here = false }
+            Self.now.set(false)
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
-                self.here = true
+                Self.now.set(true)
                 self.waiting.forEach { $0.resume() }
                 self.waiting = []
             }
@@ -143,7 +166,7 @@ final class OnScreen {
     }
 
     func wait() async {
-        guard !here else { return }
+        guard !Self.now.here else { return }
         await withCheckedContinuation { waiting.append($0) }
     }
 }
@@ -172,6 +195,7 @@ extension Engine {
         defer { UIApplication.shared.isIdleTimerDisabled = false }
 
         let began = Date()
+        await OnScreen.shared.wait()
         let reader = try await Task.detached(priority: .userInitiated) { try HandReader() }.value
         // Work done and to do, in readings. How many boxes need the other readers is not known at first: a quarter, usually.
         var done = 0, others = all.boxes.count / 4

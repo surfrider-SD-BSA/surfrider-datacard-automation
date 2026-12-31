@@ -221,5 +221,5 @@ export function strokeLean(box: GrayImage): number | null {
   for (const j of p) { const x = (j % W) - mx, y = Math.floor(j / W) - my; xx += x * x; yy += y * y; xy += x * y; }
   const mid = (xx + yy) / 2, off = Math.hypot((xx - yy) / 2, xy), long = mid + off, short = Math.max(0, mid - off);
   if (long <= 0 || Math.sqrt(short / long) > 0.24) return null;
-  return Math.abs((Math.atan2(2 * xy, yy - xx) / 2) * (180 / Math.PI));
+  return Math.round(Math.abs((Math.atan2(2 * xy, yy - xx) / 2) * (180 / Math.PI)) * 10) / 10; // to a tenth, as when the 25 degrees were chosen
 }

@@ -738,12 +738,11 @@ function handUnsettled() {
  */
 function handFinish(params: { detail?: boolean }) {
   const boxes = [...state.handBoxes.values()];
+  const cellOf = (b: ReadBox) => findCell(Number(b.card), b.row)!, sideOf = (b: ReadBox) => `${b.card} ${cellOf(b).side}`;
   const nothing = slashes(
-    boxes.filter((b) => answer(b) === 1).map((b) => ({
-      card: b.card, row: b.row, lean: pictures.strokeLean(pictures.boxOf(findCell(Number(b.card), b.row)!.rowCut!)),
-    })),
+    boxes.filter((b) => answer(b) === 1).map((b) => ({ side: sideOf(b), row: b.row, lean: pictures.strokeLean(pictures.boxOf(cellOf(b).rowCut!)) })),
   );
-  for (const b of boxes) b.slash = nothing.has(`${b.card}:${b.row}`);
+  for (const b of boxes) b.slash = nothing.has(`${sideOf(b)}:${b.row}`);
   const answers = readCleanup(boxes);
   state.hand = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, answers[i]!]));
   for (const card of state.cards) {

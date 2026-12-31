@@ -50,12 +50,16 @@ public struct AddOn {
 
 public struct Answer { public let text: String, tokens: [Int], sure: Double }
 
-public enum ReaderError: Error { case message(String) }
+public enum ReaderError: Error { case message(String), stopped }
 
 public final class CardReader {
     let model = CardModel()
     let fixed: Fixed
     private var layers: [String: AddOnLinear] = [:]
+    /// Asked before every piece of work for the graphics chip; false makes `use` and `read` throw `ReaderError.stopped`.
+    public var mayGoOn: () -> Bool = { true }
+
+    // Without `withError` a failure in MLX (no memory, or the graphics chip refused) would close the app; with it, it is thrown.
 
     public init(model folder: URL, fixed file: URL) throws {
         Memory.cacheLimit = 256 << 20   // spare memory kept for the next picture, no more than this
@@ -71,7 +75,7 @@ public final class CardReader {
         }
         model.update(modules: ModuleChildren.unflattened(swapped))
         model.train(false)
-        eval(model)
+        try withError { eval(model) }
     }
 
     /// Puts a reader's add-ons in, each with its share (an averaged reader is several at once); none: the plain model.
@@ -83,7 +87,8 @@ public final class CardReader {
                 layer.parts.append(.init(a: w.a, b: w.b, scale: addOn.scale * share))
             }
         }
-        eval(layers.values.flatMap { $0.parts.flatMap { [$0.a, $0.b] } })
+        guard mayGoOn() else { throw ReaderError.stopped }
+        try withError { eval(layers.values.flatMap { $0.parts.flatMap { [$0.a, $0.b] } }) }
     }
 
     /// The picture as the model takes it: brightness scaled, in 14 x 14 pieces, four by four together. Our pictures already have sizes it takes unchanged.
@@ -98,19 +103,29 @@ public final class CardReader {
 
     public func read(_ gray: [UInt8], width: Int, height: Int, most: Int = 8) throws -> Answer {
         guard let prompt = fixed.prompts["\(width)x\(height)"] else { throw ReaderError.message("no question for \(width)x\(height)") }
+        return try withError { failure in
+            try read(prompt, input(gray, width: width, height: height), gh: height / 14, gw: width / 14, most: most) { (work: MLXArray...) in
+                guard self.mayGoOn() else { throw ReaderError.stopped }
+                eval(work)
+                try failure.check()
+            }
+        }
+    }
+
+    private func read(_ prompt: [Int32], _ pieces: MLXArray, gh: Int, gw: Int, most: Int, step: Step) throws -> Answer {
         let memo = Memo()
-        var (out, place) = model.start(prompt: prompt, pieces: input(gray, width: width, height: height), gh: height / 14, gw: width / 14, memo: memo)
+        var (out, place) = try model.start(prompt: prompt, pieces: pieces, gh: gh, gw: gw, memo: memo, step: step)
         var tokens: [Int] = [], sure = 0.0
         while true {
             let scores = logSoftmax(out.asType(.float32), axis: -1)
             let best = argMax(scores, axis: -1)
             let value = scores[best]
-            eval(best, value)
+            try step(best, value)
             let token = best.item(Int.self)
             tokens.append(token)
             sure += Double(value.item(Float.self))
             if fixed.ends.contains(token) || tokens.count >= most { break }
-            out = model.next(Int32(token), place: place, memo: memo)
+            out = try model.next(Int32(token), place: place, memo: memo, step: step)
             place += 1
         }
         return Answer(text: words(tokens), tokens: tokens, sure: exp(sure))

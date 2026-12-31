@@ -69,6 +69,18 @@ most("reader in")
 let set = try JSONDecoder().decode(Set_.self, from: Data(contentsOf: URL(fileURLWithPath: pics + ".json")))
 let bytes = try Data(contentsOf: URL(fileURLWithPath: pics + ".gray"), options: .mappedIfSafe), size = set.width * set.height
 var out: [[String: Any]] = []; t = Date(); let n = min(only, set.keys.count)
+if check {
+    // Stopped in the middle of a picture, wherever that is, it says so, and reading the picture again gives the same.
+    let picture = [UInt8](bytes[0 ..< size]), whole = try reader.read(picture, width: set.width, height: set.height, most: most)
+    for at in [0, 1, 30, 41, 42] {
+        var asked = 0, stopped = false
+        reader.mayGoOn = { asked += 1; return asked <= at }
+        do { _ = try reader.read(picture, width: set.width, height: set.height, most: most) } catch ReaderError.stopped { stopped = true }
+        reader.mayGoOn = { true }
+        let again = try reader.read(picture, width: set.width, height: set.height, most: most)
+        print("stopped at step \(at):", stopped, "| the same again:", again.text == whole.text && again.sure == whole.sure)
+    }
+}
 for i in 0 ..< n {
     let a = try reader.read([UInt8](bytes[i * size ..< (i + 1) * size]), width: set.width, height: set.height, most: most)
     out.append(["key": set.keys[i], "text": a.text, "conf": a.sure, "tokens": a.tokens])

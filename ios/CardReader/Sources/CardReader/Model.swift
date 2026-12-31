@@ -105,7 +105,7 @@ final class VisionTower: Module {
     }
 
     /// `x`: 14 x 14 pieces in two-by-two order, gh x gw of them.
-    func callAsFunction(_ x: MLXArray, gh: Int, gw: Int) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, gh: Int, gw: Int, step: Step) throws -> MLXArray {
         let weight = patchEmbed.proj.weight
         var h = patchEmbed.proj(x.asType(weight.dtype).reshaped(-1, 3, 2, 14, 14).movedAxis(source: 1, destination: 4)).reshaped(-1, s.vHidden)
         var rows: [Int32] = [], columns: [Int32] = []
@@ -118,12 +118,15 @@ final class VisionTower: Module {
         let wide = { (m: MLXArray) in tiled(m.expandedDimensions(axis: 1), repetitions: [1, 1, 2]) }
         let c = wide(MLX.cos(turn)), sn = wide(MLX.sin(turn))
         // One layer at a time: queued all at once they need 0.7 GB more, which a phone does not have to spare.
-        for block in blocks { h = block(h, cos: c, sin: sn); eval(h) }
+        for block in blocks { h = block(h, cos: c, sin: sn); try step(h) }
         return merger(downsample(postNorm(h).reshaped(-1, 2, 2, s.vHidden)).reshaped(-1, s.hidden))
     }
 }
 
 // MARK: The words
+
+/// Has the work so far done; throws if it failed or has to stop (`CardReader.mayGoOn`).
+typealias Step = (MLXArray...) throws -> Void
 
 /// What the text half remembers of one box, one entry a layer.
 final class Memo { var keys: [MLXArray?], values: [MLXArray?]; init() { keys = .init(repeating: nil, count: s.layers); values = keys } }
@@ -198,7 +201,7 @@ final class TextHalf: Module {
     override init() { _head.wrappedValue = Linear(s.hidden, s.words, bias: false) }
 
     /// The scores of the next word. `places`: each word's place in time, down and across (3 x words).
-    func callAsFunction(_ x: MLXArray, places: MLXArray, memo: Memo) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, places: MLXArray, memo: Memo, step: Step) throws -> MLXArray {
         let speeds = 1.0 / pow(s.theta, MLXArray(stride(from: 0, to: s.headDim, by: 2)).asType(.int64).asType(.float32) / Float(s.headDim))
         let turns = matmul(places.asType(.float32).expandedDimensions(axis: 2), speeds.expandedDimensions(axis: 0))   // 3, words, 64
         let parts = split(turns, indices: s.split, axis: -1)
@@ -206,7 +209,7 @@ final class TextHalf: Module {
         let twice = { (m: MLXArray) in repeated(m, count: 2, axis: -1).asType(x.dtype)[.newAxis, .newAxis] }
         let c = twice(MLX.cos(turn)), sn = twice(MLX.sin(turn))
         var h = x
-        for (i, layer) in model.layers.enumerated() { h = layer(h, cos: c, sin: sn, memo: memo, layer: i); if x.dim(1) > 1 { eval(h) } }
+        for (i, layer) in model.layers.enumerated() { h = layer(h, cos: c, sin: sn, memo: memo, layer: i); if x.dim(1) > 1 { try step(h) } }
         return head(model.norm(h[0..., (h.dim(1) - 1)..., 0...]))[0, 0]
     }
 }
@@ -232,9 +235,9 @@ final class CardModel: Module {
     }
 
     /// The scores of the first word of the answer, and the place the next one goes.
-    func start(prompt: [Int32], pieces: MLXArray, gh: Int, gw: Int, memo: Memo) -> (MLXArray, Int32) {
-        let seen = vision(pieces, gh: gh, gw: gw), first = prompt.firstIndex(of: Int32(s.picture))!, count = seen.dim(0)
-        eval(seen)
+    func start(prompt: [Int32], pieces: MLXArray, gh: Int, gw: Int, memo: Memo, step: Step) throws -> (MLXArray, Int32) {
+        let seen = try vision(pieces, gh: gh, gw: gw, step: step), first = prompt.firstIndex(of: Int32(s.picture))!, count = seen.dim(0)
+        try step(seen)
         let words = text.model.embed(MLXArray(prompt, [1, prompt.count]))
         let x = concatenated([words[0..., ..<first, 0...], seen.asType(words.dtype).expandedDimensions(axis: 0), words[0..., (first + count)..., 0...]], axis: 1)
         var t: [Int32] = [], d: [Int32] = [], a: [Int32] = [], next = Int32(0)
@@ -243,10 +246,10 @@ final class CardModel: Module {
         for i in 0 ..< gh / 2 { for j in 0 ..< gw / 2 { t.append(next); d.append(next + Int32(i)); a.append(next + Int32(j)) } }
         next += Int32(max(gh, gw) / 2)
         word(prompt.count - first - count)
-        return (text(x, places: MLXArray(t + d + a, [3, prompt.count]), memo: memo), next)
+        return (try text(x, places: MLXArray(t + d + a, [3, prompt.count]), memo: memo, step: step), next)
     }
 
-    func next(_ token: Int32, place: Int32, memo: Memo) -> MLXArray {
-        text(text.model.embed(MLXArray([token], [1, 1])), places: MLXArray([place, place, place], [3, 1]), memo: memo)
+    func next(_ token: Int32, place: Int32, memo: Memo, step: Step) throws -> MLXArray {
+        try text(text.model.embed(MLXArray([token], [1, 1])), places: MLXArray([place, place, place], [3, 1]), memo: memo, step: step)
     }
 }

@@ -181,15 +181,17 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
 /**
  * Cards where the volunteer drew "/" in every empty row: the readers take each
  * for a 1. `lean` is `strokeLean` of the boxes read as 1. A lone stroke that
- * leans 25 degrees or more is nothing written, on a card with at least three of
- * them that are at least 40% of its lone strokes.
+ * leans 25 degrees or more is nothing written, on a side of a card with at least
+ * three of them that are at least 40% of its lone strokes. By side, not by card:
+ * that is how the rule was measured, and real 1s on the front must not go
+ * because of slashes on the back. Gives "side:row".
  */
-export function slashes(ones: readonly { card: string; row: number; lean: number | null }[]): Set<string> {
-  const cards = new Map<string, { row: number; lean: number }[]>(), out = new Set<string>();
-  for (const { card, row, lean } of ones) if (lean !== null) cards.set(card, [...(cards.get(card) ?? []), { row, lean }]);
-  for (const [card, strokes] of cards) {
+export function slashes(ones: readonly { side: string; row: number; lean: number | null }[]): Set<string> {
+  const sides = new Map<string, { row: number; lean: number }[]>(), out = new Set<string>();
+  for (const { side, row, lean } of ones) if (lean !== null) sides.set(side, [...(sides.get(side) ?? []), { row, lean }]);
+  for (const [side, strokes] of sides) {
     const slanted = strokes.filter((s) => s.lean >= 25);
-    if (slanted.length >= 3 && slanted.length >= 0.4 * strokes.length) for (const s of slanted) out.add(`${card}:${s.row}`);
+    if (slanted.length >= 3 && slanted.length >= 0.4 * strokes.length) for (const s of slanted) out.add(`${side}:${s.row}`);
   }
   return out;
 }
