@@ -56,6 +56,9 @@ package-lock.json.bak
 # Working output: page rasters, crops, caches, diagnostics.
 out/
 
+# The training job lists, and which PC they run on.
+.worker/
+
 # Vite's dev-server dependency cache.
 .vite/
 
