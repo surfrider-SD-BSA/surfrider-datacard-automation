@@ -16,7 +16,8 @@
 # box as it stands, makes the spreadsheet and copies it into the same directory. WORKFLOW=1, then WORKFLOW=2
 # on the same scan, walk what a volunteer does besides reading instead: leave the
 # app mid-read, correct three boxes, quit, share the PDF again and pick the draft
-# up (testWorkflow and testWorkflowResume in HarnessUITests.swift).
+# up (testWorkflow and testWorkflowResume in HarnessUITests.swift). HAND=1 on only one of
+# the two: the draft comes back on a scan read by the other set of readers.
 #
 # HAND=1 has the handwriting readers read (Tally/HandReaders.swift). They cannot run in
 # the simulator, so the same code reads on the Mac: ios/CardReader's phone-read, which
