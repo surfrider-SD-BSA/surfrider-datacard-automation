@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answer, empty, EMPTY_SURE, isNote, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+import { answer, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
 
 const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks", "soup4"];
 let row = 0;
@@ -56,6 +56,11 @@ describe("from the readers to a number", () => {
     expect([...slashes([...side("1 front", [86, 1, 2, 0]), ...side("1 back", [40, 40, 40, 40, 40, 40, 2, 1, 0])])].every((k) => k.startsWith("1 back"))).toBe(true);
     expect(slashes(side("1 front", [40, 40, 24.9, null, null])).size).toBe(0); // three are needed
     expect(slashes(side("1 front", [40, 40, 40, 0, 0, 0, 0, 0])).size).toBe(0); // and 40% of the lone strokes
+  });
+  it("takes a line down the column for nothing, but keeps a 1 with a tally beside it and a lone long 1", () => {
+    const one = (side: string, row: number, through = true, tally: number | null = 0) => ({ side, row, through, tally });
+    expect([...linesDown([one("1 back", 86), one("1 back", 87, true, null), one("1 back", 88, true, 1), one("1 back", 89, false)])]).toEqual(["1 back:86", "1 back:87"]);
+    expect(linesDown([one("1 back", 86), one("1 back", 87), one("1 front", 20)]).size).toBe(0);
   });
   it("reads a slash in a card full of slashes as nothing", () => { expect(answer(box(1, 0.99, {}, { slash: true }))).toBe(0); });
 });

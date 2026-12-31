@@ -22,6 +22,7 @@ describe("cleanWriteIn", () => {
   });
   it("takes N/A, none and half a TOTAL for nothing written", () => {
     expect(["NIA", "N/A", "none", "TAL"].map((t) => cleanWriteIn([t]))).toEqual(["", "", "", ""]);
+    expect([cleanWriteIn(["Other (write-in):", "RUBBER &", "LATEX"]), cleanWriteIn(["rubber duck"])]).toEqual(["", "rubber duck"]);
     expect(cleanWriteIn(["tall candle"])).toBe("tall candle");
   });
   it("stops at the heading below a row, but not at the foot of the page", () => {

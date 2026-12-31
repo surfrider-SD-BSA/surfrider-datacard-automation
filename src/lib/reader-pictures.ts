@@ -182,6 +182,36 @@ export function copyPicture(c: RowCut, whole: boolean): GrayImage {
 }
 
 /**
+ * Whether a stroke runs down the number box from over half a box above it to as
+ * far below: a line drawn through the column, or a streak of the scanner, and
+ * not a 1 (`linesDown` in reader-rules.ts). Followed from the top one pixel row
+ * at a time, going at most one to the side, over gaps of up to three; a row that
+ * is mostly dark is a printed line.
+ */
+export function strokeThrough({ row, left, right }: RowCut): boolean {
+  const from = left + Math.trunc(0.1 * (right - left)), w = right - Math.trunc(0.08 * (right - left)) - from;
+  if (w < 20) return false;
+  const line = new Uint8Array(w), dark = (y: number): number => {
+    const a = row.data.subarray(y * row.width + from, y * row.width + from + w), sorted = a.slice().sort();
+    const under = (sorted[(w - 1) >> 1]! + sorted[w >> 1]!) / 2 - 14;
+    let n = 0;
+    for (let x = 0; x < w; x++) n += line[x] = a[x]! < under ? 1 : 0;
+    return n;
+  };
+  dark(0);
+  let at = line.slice(), gap = 0;
+  dark(1);
+  at = at.map((v, x) => v | line[x]!);
+  if (!at.includes(1)) return false;
+  for (let y = 1; y < row.height; y++) {
+    if (dark(y) > 0.5 * w) { gap = 0; continue; }
+    const next = line.map((v, x) => v & ((at[x - 1] ?? 0) | at[x]! | (at[x + 1] ?? 0)));
+    if (next.includes(1)) { at = next; gap = 0; } else if (++gap > 3) return false;
+  }
+  return true;
+}
+
+/**
  * How far the one stroke in a number box leans, in degrees from upright, or
  * null when the box holds anything else. For the cards where the volunteer drew
  * "/" in every empty row, which the readers take for 1 (`slashes` in

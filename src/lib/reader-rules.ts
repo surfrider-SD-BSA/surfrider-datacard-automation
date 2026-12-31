@@ -206,6 +206,19 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
 }
 
 /**
+ * A line down the TOTAL column, drawn by hand for "nothing here" or left by the
+ * scanner: the readers take the piece in each box for a 1. `through` is
+ * `strokeThrough` of the boxes read as 1, `tally` the count of their tallies. Not
+ * a number where at least three boxes of a side have it, unless there are tallies
+ * beside it. Gives "side:row". On 28 cleanups: four cards, and no real 1.
+ */
+export function linesDown(ones: readonly { side: string; row: number; through: boolean; tally: number | null }[]): Set<string> {
+  const lines = ones.filter((o) => o.through), out = new Set<string>();
+  for (const { side, row, tally } of lines) if (!tally && lines.filter((o) => o.side === side).length >= 3) out.add(`${side}:${row}`);
+  return out;
+}
+
+/**
  * Cards where the volunteer drew "/" in every empty row: the readers take each
  * for a 1. `lean` is `strokeLean` of the boxes read as 1. A lone stroke that
  * leans 25 degrees or more is nothing written, on a side of a card with at least

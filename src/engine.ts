@@ -65,6 +65,7 @@ import {
   readCleanup,
   readNumber,
   settled,
+  linesDown,
   slashes,
   type BoxAnswer,
   type ReadBox,
@@ -770,9 +771,11 @@ function handUnsettled() {
 function handFinish(params: { detail?: boolean }) {
   const boxes = [...state.handBoxes.values()];
   const cellOf = (b: ReadBox) => findCell(Number(b.card), b.row)!, sideOf = (b: ReadBox) => `${b.card} ${cellOf(b).side}`;
-  const nothing = slashes(
-    boxes.filter((b) => answer(b) === 1).map((b) => ({ side: sideOf(b), row: b.row, lean: pictures.strokeLean(pictures.boxOf(cellOf(b).rowCut!)) })),
-  );
+  const ones = boxes.filter((b) => answer(b) === 1).map((b) => ({ side: sideOf(b), row: b.row, tally: b.tally?.[0] ?? null, cut: cellOf(b).rowCut! }));
+  const nothing = new Set([
+    ...slashes(ones.map((o) => ({ ...o, lean: pictures.strokeLean(pictures.boxOf(o.cut)) }))),
+    ...linesDown(ones.map((o) => ({ ...o, through: pictures.strokeThrough(o.cut) }))),
+  ]);
   for (const b of boxes) b.slash = nothing.has(`${sideOf(b)}:${b.row}`);
   const answers = readCleanup(boxes);
   boxes.forEach((b, i) => {

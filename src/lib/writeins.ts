@@ -39,8 +39,8 @@ export function writeInRegion(total: Rect, tally: Rect, page: { width: number; h
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
-/** "N/A" (read "NIA"), "none", and "TOTAL" cut in half. */
-const NOTHING = /^\W*(?:n\W*[\/|1Il]\W*a|none|nothing|(?:to)?tal)\W*$/i;
+/** "N/A" (read "NIA"), "none", "TOTAL" cut in half, and a heading's words read apart ("RUBBER &", "LATEX"). */
+const NOTHING = /^\W*(?:n\W*[\/|1Il]\W*a|none|nothing|(?:to)?tal|(?:rubber|paper) &\W*|(?:& )?latex|& wood)\W*$/i;
 
 const letters = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
 

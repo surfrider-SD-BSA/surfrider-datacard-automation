@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { boxAndBigRow, boxAndRow, boxAndTallies, copyPicture, cutRow, pyRound, resizeBicubic, rowWithoutNumber } from "../src/lib/reader-pictures";
+import { boxAndBigRow, boxAndRow, boxAndTallies, copyPicture, cutRow, pyRound, resizeBicubic, rowWithoutNumber, strokeThrough } from "../src/lib/reader-pictures";
 
 // A made-up page with a ring in the box, its printed lines, tally strokes and slanted scratches: no real card is needed here.
 // The expected values are the bytes Python and Pillow make of the same page with the code the readers were scored with.
@@ -28,6 +28,15 @@ describe("the readers' pictures", () => {
       expect(made.map((g) => createHash("md5").update(g.data).digest("hex"))).toEqual(EXPECTED[name]);
     });
   }
+  it("tells a line down the column from a long 1", () => {
+    const drawn = (from: number, to: number) => {
+      const data = new Uint8Array(W * H).fill(235);
+      for (let x = 700; x < 860; x++) for (const y of [753, 812]) data[y * W + x] = 120; // the box's printed lines
+      for (let y = from; y < to; y++) for (let x = 0; x < 3; x++) data[y * W + 800 + Math.round((y - 754) / 12) + x] = 150;
+      return strokeThrough(cutRow({ width: W, height: H, data }, row, 0));
+    };
+    expect([drawn(600, 1000), drawn(745, 825), drawn(700, 800), drawn(0, 0)]).toEqual([true, false, false, false]);
+  });
   it("rounds halves to even, as Python does", () => {
     expect([0.5, 1.5, 2.5, 3.5, 2.4, 2.6].map(pyRound)).toEqual([0, 2, 2, 4, 2, 3]);
   });
