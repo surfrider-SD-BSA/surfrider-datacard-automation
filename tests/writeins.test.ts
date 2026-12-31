@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanWriteIn, thingsIn, WRITE_IN_ROWS, writeInItems, writeInRegion } from "../src/lib/writeins";
+import { cleanWriteIn, darkened, thingsIn, WRITE_IN_ROWS, writeInItems, writeInRegion } from "../src/lib/writeins";
 
 // What Apple Vision read in real write-in rows (out/exp/writein/v40.json, 18 Dec).
 describe("cleanWriteIn", () => {
@@ -31,6 +31,14 @@ describe("cleanWriteIn", () => {
   });
   it("counts the things named, one each where no number stands beside them", () => {
     expect(["PAINT ROLLER", "concrete - 1", "ear plugs, hair piece, sack", "Foam, Plastic 2", ""].map(thingsIn)).toEqual([1, 1, 3, 3, 0]);
+  });
+});
+
+describe("darkened", () => {
+  it("makes light pencil dark and leaves the paper white", () => {
+    const g = { width: 10, height: 10, data: new Uint8Array(100).fill(245) };
+    g.data[5] = 243; g.data[6] = 210; g.data[7] = 60;
+    expect([...darkened(g).data.subarray(4, 8)]).toEqual([255, 255, 139, 0]);
   });
 });
 

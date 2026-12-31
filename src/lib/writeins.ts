@@ -12,6 +12,7 @@
  * counts for the spreadsheet.
  */
 import type { Rect } from "./cells";
+import type { GrayImage } from "./image";
 import { CARD_LABELS } from "./card-labels";
 import { TAXONOMY } from "./taxonomy";
 
@@ -37,6 +38,20 @@ export function writeInRegion(total: Rect, tally: Rect, page: { width: number; h
   const x1 = Math.max(x0 + 1, Math.floor(total.x - 2));
   const y1 = Math.min(page.height, Math.ceil(bottom + (bottom > 0.85 * page.height ? 1.5 : 0.9) * h));
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/**
+ * A write-in row's picture with light pencil made dark: whatever is a little
+ * darker than the paper (the level two fifths of the picture are lighter
+ * than) comes out four times as dark. The phone's text reader finds words in 41
+ * rows it reads nothing in otherwise, and misses 18 others, so it gets both.
+ */
+export function darkened({ width, height, data }: GrayImage): GrayImage {
+  const count = new Uint32Array(256);
+  for (const v of data) count[v]!++;
+  let paper = 255;
+  for (let n = 0; paper > 0; paper--) if ((n += count[paper]!) > 0.4 * data.length) break;
+  return { width, height, data: data.map((v) => Math.max(0, Math.min(255, 255 - (paper - 6 - v) * 4))) };
 }
 
 /** "N/A" (read "NIA"), "none", "TOTAL" cut in half, and a heading's words read apart ("RUBBER &", "LATEX"). */

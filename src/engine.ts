@@ -72,7 +72,7 @@ import {
   type Reader,
 } from "./lib/reader-rules";
 import { fillTemplate, suggestFilename } from "./lib/xlsx";
-import { cleanWriteIn, thingsIn, WRITE_IN_ROWS, writeInItems } from "./lib/writeins";
+import { cleanWriteIn, darkened, thingsIn, WRITE_IN_ROWS, writeInItems } from "./lib/writeins";
 import type { ExtractedCard as ExportCard, TrainingBox } from "./lib/xlsx";
 
 // ---------------------------------------------------------------------------
@@ -625,21 +625,22 @@ function tallyStripBoxes() {
 /**
  * Every "Other (write-in)" row's picture (lib/writeins.ts), for the phone's
  * text reader to read what the volunteer wrote there. Only rows with a number
- * or marks in them: an empty Other row has nothing to name.
+ * or marks in them: an empty Other row has nothing to name. Each row comes
+ * twice, as it is and `darkened`; `writeInTexts` takes the first with words.
  */
 function writeInAreas() {
-  return state.cards.flatMap((card) =>
+  return [(g: GrayImage) => g, darkened].flatMap((as) => state.cards.flatMap((card) =>
     card.cells
       .filter((cell) => cell.writeIn && (cell.hasValue || cell.unfound))
       .map((cell) => {
-        const w = cell.writeIn!;
+        const w = as(cell.writeIn!);
         return {
           cardNumber: card.cardNumber,
           row: cell.row,
           png: cropToCanvas(w, 0, 0, w.width, w.height, 1).toDataURL("image/png").replace(/^data:image\/png;base64,/, ""),
         };
       }),
-  );
+  ));
 }
 
 /**
@@ -648,9 +649,10 @@ function writeInAreas() {
  * for the rows where something was written.
  */
 function writeInTexts(params: { reads: [number, number, string[]][] }) {
-  const writeIns = params.reads
+  const texts = params.reads
     .map(([card, row, lines]) => [card, row, cleanWriteIn(lines)] as [number, number, string])
     .filter(([, , text]) => text.length > 0);
+  const writeIns = texts.filter(([card, row], i) => texts.findIndex((t) => t[0] === card && t[1] === row) === i);
   state.written = new Map(writeIns.map(([card, row, text]) => [`${card}:${row}`, text]));
   return { writeIns };
 }
