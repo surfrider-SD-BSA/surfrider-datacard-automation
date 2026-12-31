@@ -61,6 +61,7 @@ import {
 import * as pictures from "./lib/reader-pictures";
 import {
   answer,
+  empty,
   readCleanup,
   readNumber,
   settled,
@@ -717,7 +718,7 @@ function handStart() {
     for (const cell of card.cells) {
       if (!cell.rowCut) throw new Error("the scan was read without its rows");
       state.handBoxes.set(`${card.cardNumber}:${cell.row}`, {
-        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: "", rowCopy: "", writeIn: false,
+        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: "", rowCopy: "", writeIn: false, unfound: !!cell.unfound,
       });
     }
   }
@@ -750,14 +751,12 @@ function handReads(params: { reader: Reader | "tallycount" | "copy" | "copyrow";
 
 /**
  * After the first two readers: the boxes they do not settle, which the other
- * eight read, and those the tallies are counted and the writing copied of. That
- * is every box but the rows the app itself found nothing in and both readers are
- * sure are empty.
+ * eight read, and those the tallies are counted and the writing copied of, which
+ * is every box that is not `empty`.
  */
 function handUnsettled() {
   const all = [...state.handBoxes.values()], at = (b: ReadBox) => [Number(b.card), b.row];
-  const empty = (b: ReadBox) => settled(b) && b.reads.count![0] === 0 && findCell(Number(b.card), b.row)!.unfound;
-  return { boxes: all.filter((b) => !settled(b)).map(at), check: all.filter((b) => !empty(b)).map(at) };
+  return { boxes: all.filter((b) => !settled(b) && !empty(b)).map(at), check: all.filter((b) => !empty(b)).map(at) };
 }
 
 /**

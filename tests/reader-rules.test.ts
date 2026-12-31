@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answer, isNote, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+import { answer, empty, EMPTY_SURE, isNote, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
 
 const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks", "soup4"];
 let row = 0;
@@ -19,6 +19,12 @@ describe("from the readers to a number", () => {
     expect(readCleanup([b])).toEqual([{ value: 14, why: null, sure: 0.9975 }]);
     expect(settled({ ...b, reads: { clean2: [14, 0.994], count: [14, 0.999] } })).toBe(false);
     expect(() => answer({ ...b, reads: { clean2: [14, 0.996], count: [4, 0.999] } })).toThrow(/has not read/); // never a guess from two
+  });
+
+  it("asks nobody about a row of the light-pencil search that the first two say is empty", () => {
+    const b = (sure: number, unfound = true, value = 0): ReadBox => ({ card: "1", row: 1, reads: { clean2: [value, sure], count: [value, 0.9999] }, tally: null, copy: "", rowCopy: "", writeIn: false, unfound });
+    expect(readCleanup([b(EMPTY_SURE)])).toEqual([{ value: 0, why: null, sure: 1 - (1 - EMPTY_SURE + 1 - 0.9999) / 2 }]);
+    expect([b(EMPTY_SURE - 0.001), b(EMPTY_SURE, false), b(EMPTY_SURE, true, 1)].map(empty)).toEqual([false, false, false]);
   });
 
   it("lets the sure readers outvote a larger number of unsure ones", () => {

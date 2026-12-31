@@ -28,6 +28,8 @@ export interface ReadBox {
   writeIn: boolean;
   /** The card has "/" in every empty row, and this is one of them. */
   slash?: boolean;
+  /** Only the search for light pencil offered this row (`ExtractedCell.unfound`). */
+  unfound?: boolean;
 }
 export type Why = "sum or note" | "word" | "a digit in front" | "one with tallies" | "tallies do not fit" | "100 not in the copy" | "copy is shorter" | "readers disagree" | "tally or mark";
 /** `sure`: how much of the readers' belief is on the number, 0 to 1. */
@@ -57,6 +59,17 @@ export function settled(b: ReadBox): boolean {
   return a[0] === c[0] && Math.min(a[1], c[1]) >= SURE;
 }
 
+/**
+ * Nothing written, and nobody need look again: neither the other readers nor a
+ * person. Only for a row that the search for light pencil offered, a quarter of
+ * all empty ones; a box with plain ink in it has to be `settled`.
+ */
+export function empty(b: ReadBox): boolean {
+  const a = get(b, "clean2"), c = get(b, "count");
+  return !!b.unfound && a[0] === 0 && c[0] === 0 && Math.min(a[1], c[1]) >= EMPTY_SURE;
+}
+export const EMPTY_SURE = 0.98;
+
 function surest(b: ReadBox, who: readonly Reader[]): number {
   const weight = new Map<number, number>();
   for (const r of who) { const [v, sure] = get(b, r); weight.set(v, (weight.get(v) ?? 0) + Math.max(sure, 0.01)); }
@@ -66,7 +79,7 @@ function surest(b: ReadBox, who: readonly Reader[]): number {
 }
 
 export function answer(b: ReadBox): number {
-  if (b.slash) return 0;
+  if (b.slash || empty(b)) return 0;
   if (settled(b)) return get(b, "clean2")[0];
   let v = surest(b, VOTE);
   if (v >= 1000) { // never believed: the readers that say less decide
@@ -175,9 +188,10 @@ function digitInFront(b: ReadBox, ours: number): boolean {
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
-  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, settled(b) ? ["clean2", "count"] : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
+  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, settled(b) || empty(b) ? ["clean2", "count"] : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
   let always = 0;
   boxes.forEach((b, i) => {
+    if (empty(b)) return;
     const v = values[i]!, sign = mustSee(b, v);
     if (sign) { out[i]!.why = sign; always++; return; }
     if (settled(b)) return;
