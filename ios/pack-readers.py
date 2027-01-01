@@ -20,7 +20,7 @@ import torch
 from safetensors import safe_open
 from safetensors.torch import save_file
 
-NAMES = ["more", "count", "full", "hard", "crowd", "bigrow", "marks", "clean", "crowdf"]
+NAMES = ["more", "count", "full", "hard", "crowd", "bigrow", "marks", "clean", "crowdf", "newrows"]
 GLM = ".cache/huggingface/hub/models--zai-org--GLM-OCR/snapshots/*/model.safetensors"
 UNUSED = "language_model.layers.16."
 PT = {"format": "pt"}

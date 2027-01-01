@@ -54,7 +54,7 @@ whole scan as a JavaScript string literal, parsed by JavaScriptCore, on a phone.
 
 ## The handwriting readers
 
-The one part of the reading that is not JavaScript: a model (GLM-OCR) with nine
+The one part of the reading that is not JavaScript: a model (GLM-OCR) with ten
 small add-ons trained on the chapter's cards, 1.8 GB in all, run by
 `CardReader/`. Swift only runs them (`Tally/HandReaders.swift`). The pictures they look at come from `src/lib/reader-pictures.ts` and what their answers come to, and
 who looks at which box, from `src/lib/reader-rules.ts`; both give the same bytes
