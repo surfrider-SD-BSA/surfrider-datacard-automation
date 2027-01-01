@@ -40,6 +40,9 @@ export interface ReadBox {
   /** How many things the words in a write-in row come to ("tape 2, a cup" is 3), and how many are named (2). */
   things?: number;
   named?: number;
+  /** An "Other" row with writing beside its box (`writtenBeside`), and the last row with writing under it (`writtenBelow`). */
+  beside?: boolean;
+  below?: boolean;
 }
 export type Why = "sum or note" | "word" | "a digit in front" | "one with tallies" | "tallies do not fit" | "100 not in the copy" | "copy is shorter" | "readers disagree" | "tally or mark";
 /** `sure`: how much of the readers' belief is on the number, 0 to 1. */
@@ -269,9 +272,10 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
       always++;
       return;
     }
-    if (empty(b)) return;
+    const unread = b.below || (values[i] === 0 && b.beside); // words that no reader made a number of
+    if (empty(b) && !unread) return;
     // "Duct tape 1, confetti 100" was read as 1: several things in one row are a sum.
-    const v = values[i]!, sign = v > 0 && (b.named ?? 0) > 1 ? "sum or note" : mustSee(b, v);
+    const v = values[i]!, sign = v > 0 && (b.named ?? 0) > 1 ? "sum or note" : mustSee(b, v) ?? (unread ? "word" : null);
     if (sign) { out[i]!.why = sign; always++; return; }
     if (settled(b)) return;
     if (b.faint) {
