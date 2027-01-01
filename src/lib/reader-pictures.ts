@@ -10,6 +10,8 @@
  *   box + big row  1120 x 392   the same with the row drawn larger
  */
 import type { GrayImage } from "./image";
+import { penMarks } from "./light-ink";
+import { cropGray } from "./marks";
 
 interface Rect { x: number; y: number; width: number; height: number }
 
@@ -209,6 +211,35 @@ export function strokeThrough({ row, left, right }: RowCut): boolean {
     if (next.includes(1)) { at = next; gap = 0; } else if (++gap > 3) return false;
   }
   return true;
+}
+
+/**
+ * Whether something is really written beside the number box, a word or several
+ * strokes and not a smudge. Asked of an "Other (write-in)" row that the readers
+ * call empty: "entire cork" and "foil ||||" with no number were let go by. On 13
+ * cleanups, 1,020 such rows, it says yes to 19, and to all four that the
+ * chapter's sheets or the card have a number for and that have any ink in them.
+ */
+export function writtenBeside({ row, left, top, high, tallies }: RowCut): boolean {
+  const x = tallies[0] + 4, y = top + 4, { tallest, size } = penMarks(cropGray(row, { x, y, width: left - 6 - x, height: high - 8 }), 8);
+  return tallest >= 0.35 && size >= 400;
+}
+
+/**
+ * Whether there is writing under the row, for the last one of the back, which
+ * has empty paper below it: "glass 1", "stickers 3". People run out of room
+ * there, so the box's own number is not all there is. On 268 cards it says yes
+ * to 31, and all three numbers that were wrong there with nobody looking are
+ * among them.
+ */
+export function writtenBelow({ row, right, top, high }: RowCut): boolean {
+  const y = top + high + 8, height = row.height - y, width = right - 20;
+  if (height < 1) return false;
+  const { data } = cropGray(row, { x: 20, y, width, height }), sorted = data.slice().sort(), paper = (sorted[(data.length - 1) >> 1]! + sorted[data.length >> 1]!) / 2;
+  const columns = new Set<number>();
+  let n = 0;
+  data.forEach((v, i) => { if (paper - v > 12) { n++; columns.add(i % width); } });
+  return n >= 200 && columns.size >= 50;
 }
 
 /**

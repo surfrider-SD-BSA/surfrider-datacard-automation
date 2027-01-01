@@ -162,6 +162,8 @@ def cleanup(boxes):
             if b.get("listed", 0) > 1 and o[k] > 0 and not b["slash"]
             else always(b, o[k])
         )  # "duct tape 1, confetti 100" is a sum
+        # writing under the last row, or in an "Other" row we call empty (writtenBelow, writtenBeside in the app)
+        w = w or ("word" if b.get("below") or (o[k] == 0 and b.get("note")) else None)
         if w:
             why[k] = w
             continue

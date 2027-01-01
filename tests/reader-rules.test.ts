@@ -27,6 +27,12 @@ describe("from the readers to a number", () => {
     expect([b(EMPTY_SURE - 0.001), b(EMPTY_SURE, false), b(EMPTY_SURE, true, 1)].map(empty)).toEqual([false, false, false]);
   });
 
+  it("shows a person the words that no reader made a number of", () => {
+    const b = (value: number, rest: Partial<ReadBox>): ReadBox => ({ card: "1", row: 110, reads: { clean2: [value, 0.9999], count: [value, 0.9999] }, tally: null, copy: value ? String(value) : "", rowCopy: "", writeIn: true, unfound: true, faint: true, ...rest });
+    expect([b(0, {}), b(0, { beside: true }), b(0, { below: true }), b(5, { beside: true }), b(5, { below: true })].map(why)).toEqual([null, "word", "word", null, "word"]);
+    expect(readCleanup([b(0, { below: true, things: 2 })])[0]).toMatchObject({ value: 2, why: "word" }); // the phone's text reader could count them
+  });
+
   it("lets the sure readers outvote a larger number of unsure ones", () => {
     const unsure: Reading = [7, 0.2];
     expect(answer(box(2, 0.9, { more: unsure, count: unsure, full: unsure, hard: unsure, crowd: unsure }))).toBe(2);

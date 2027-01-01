@@ -18,8 +18,13 @@ import type { GrayImage } from "./image";
  * `printed` marks what the blank card has there (`printedOn`): that is not ink,
  * so a tally drawn right up against the printed name can be looked for too.
  */
-export function tallestPenMark({ width: W, height: H, data }: GrayImage, printed?: Uint8Array): number {
-  if (W < 8 || H < 8) return 0;
+export function tallestPenMark(piece: GrayImage, printed?: Uint8Array): number {
+  return penMarks(piece, DEPTH, printed).tallest;
+}
+
+/** The same search at any depth, with how many pixels all the marks that are an eighth of the piece tall come to (`size`). */
+export function penMarks({ width: W, height: H, data }: GrayImage, depth: number, printed?: Uint8Array): { tallest: number; size: number } {
+  if (W < 8 || H < 8) return { tallest: 0, size: 0 };
   const smooth = new Float32Array(W * H), at = (x: number, y: number) => data[Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))]!;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     let sum = 0;
@@ -36,7 +41,7 @@ export function tallestPenMark({ width: W, height: H, data }: GrayImage, printed
   const paper = columns.map((_, x) => lighter(columns.slice(Math.max(0, x - 12), Math.min(W, x + 13))));
 
   const ink = new Uint8Array(W * H);
-  for (let i = 0; i < ink.length; i++) ink[i] = !printed?.[i] && paper[i % W]! - smooth[i]! > DEPTH ? 1 : 0;
+  for (let i = 0; i < ink.length; i++) ink[i] = !printed?.[i] && paper[i % W]! - smooth[i]! > depth ? 1 : 0;
   for (let y = 0; y < H; y++) { // a printed line across
     let n = 0;
     for (let x = 0; x < W; x++) n += ink[y * W + x]!;
@@ -50,7 +55,7 @@ export function tallestPenMark({ width: W, height: H, data }: GrayImage, printed
     if (n > 0.85 * H) for (let y = 0; y < H; y++) ink[y * W + x] = 0;
   }
 
-  let tallest = 0;
+  let tallest = 0, all = 0;
   const todo: number[] = [];
   for (let i = 0; i < ink.length; i++) {
     if (!ink[i]) continue;
@@ -70,8 +75,9 @@ export function tallestPenMark({ width: W, height: H, data }: GrayImage, printed
     if (size < 8) continue; // grit
     if ((top === 0 || foot === H - 1) && tall < 0.3) continue; // the row above or below reaching in
     tallest = Math.max(tallest, tall);
+    if (tall >= 0.12) all += size;
   }
-  return tallest;
+  return { tallest, size: all };
 }
 const DEPTH = 6;
 
