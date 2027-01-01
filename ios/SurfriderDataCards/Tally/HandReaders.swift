@@ -73,17 +73,19 @@ enum HandReaders {
     static let engine = Task<URL?, Never>.detached(priority: .utility) {
         guard available, let eyes else { return nil }
         let wasReady = tidy()
-        // It writes gigabytes on the way, and fails where there is no room. A full phone is left alone, and the graphics chip does the reading.
-        let room = (try? URL.cachesDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
+        // It takes about 2 GB of the phone. A full one is left alone, and the graphics chip does the reading.
+        let free = { (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0 }, room = free()
         #if READER_TIMING
         let roomNeeded = ProcessInfo.processInfo.environment["ROOM"].flatMap { Int64($0) } ?? Self.roomNeeded
         #endif
         guard wasReady || room > roomNeeded else { noEngine = "\(room / 1_000_000) MB free is too little to get it ready"; return nil }
         do {
-            try makeEyesReady(eyes) { step in
+            try makeEyesReady(eyes) { step, seconds in
                 #if READER_TIMING
-                Task { @MainActor in ReaderTiming.note("  \(step), heat \(ProcessInfo.processInfo.thermalState.rawValue), on screen \(UIApplication.shared.applicationState == .active)") }
+                Task { @MainActor in ReaderTiming.note("  \(step) in \(String(format: "%.1f", seconds)) s, heat \(ProcessInfo.processInfo.thermalState.rawValue), on screen \(UIApplication.shared.applicationState == .active)") }
                 #endif
+                // iOS clears this away when the phone is full, and then all of it is made again: not until nothing is left.
+                if seconds > 2, free() < roomLeft { throw ReaderError.message("the phone is too full to get it ready") }
             }
             UserDefaults.standard.set(Bundle.main.bundlePath, forKey: readyKey)
             return eyes
@@ -99,7 +101,7 @@ enum HandReaders {
     }
     /// Why the Neural Engine is not used, if it is not.
     nonisolated(unsafe) private(set) static var noEngine: String?
-    private static let roomNeeded: Int64 = 5_000_000_000, readyKey = "readersReadyFor"
+    private static let roomNeeded: Int64 = 3_000_000_000, roomLeft: Int64 = 1_000_000_000, readyKey = "readersReadyFor"
 
     /// What iOS makes of the files is kept among the app's caches, over a gigabyte. It does not clear away what an app closed in the
     /// middle of it leaves there, as much again each time, nor what was made for the app before an update. Called before

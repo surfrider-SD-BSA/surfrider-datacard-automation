@@ -41,12 +41,12 @@ final class Eyes {
     }
 
     /// The first time after the app is put on a phone, iOS makes each file ready for its chip, which takes minutes in all; it keeps that, and loading takes no time from then on.
-    func ready(_ told: (String) -> Void = { _ in }) throws {
+    func ready(_ told: (String, Double) throws -> Void = { _, _ in }) throws {
         for (file, size) in Self.pieces.flatMap({ n in Self.eyes.map { ($0, n) } }) + Self.text.map { ($0, Self.words) } {
             let t = Date()
             _ = try model(file, size)
             loaded = [:]
-            told(String(format: "%@ for %d in %.1f s", files[file].deletingPathExtension().lastPathComponent, size, -t.timeIntervalSinceNow))
+            try told("\(files[file].deletingPathExtension().lastPathComponent) for \(size)", -t.timeIntervalSinceNow)
         }
     }
 
@@ -229,5 +229,5 @@ final class Chip: @unchecked Sendable {
 }
 
 /// Has iOS make the Neural Engine's files in `folder` ready, if it has not yet. Takes minutes the first time, and nothing after that.
-/// `told` hears what was made ready, and how long it took.
-public func makeEyesReady(_ folder: URL, _ told: (String) -> Void = { _ in }) throws { try Eyes(folder).ready(told) }
+/// `told` hears what was made ready and how many seconds it took, and ends it there if it throws.
+public func makeEyesReady(_ folder: URL, _ told: (String, Double) throws -> Void = { _, _ in }) throws { try Eyes(folder).ready(told) }
