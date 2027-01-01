@@ -86,25 +86,26 @@ final class Eyes {
     /// The reader's changes to the layers, each scaled by its share; two readers averaged are both at once.
     func use(_ parts: [String: [(a: MLXArray, b: MLXArray, share: Float)]]) throws {
         var now = files.map { _ in [String: MLFeatureValue]() }
-        func put(_ layer: String, _ name: String, file: Int, sizes: (Int, Int), heads: Int = 0) throws {
-            let p = parts[layer] ?? [], r = p.reduce(0) { $0 + $1.a.dim(0) }
-            guard r <= Self.rank else { throw ReaderError.message("more than \(Self.rank) add-ons wide") }
-            let a = concatenated(p.map { $0.a.asType(.float32) * $0.share } + [MLXArray.zeros([Self.rank - r, sizes.0])], axis: 0)
-            var b = concatenated(p.map { $0.b.asType(.float32) } + [MLXArray.zeros([sizes.1, Self.rank - r])], axis: 1)
-            if heads > 0 { b = b.reshaped(heads, 64, 2, -1).transposed(0, 2, 1, 3).reshaped(b.shape) }   // each head's even places, then its odd ones, as in the files
-            now[file][name + "_a"] = try Self.given(a, [1, 1, Self.rank, sizes.0])
-            now[file][name + "_b"] = try Self.given(b, [1, 1, sizes.1, Self.rank])
+        /// The add-ons of one block of the model, side by side as in the files.
+        func put(_ block: String, file: Int, _ layers: [(name: String, sizes: (Int, Int), heads: Int)]) throws {
+            var across: [MLXArray] = [], down: [MLXArray] = []
+            for (name, sizes, heads) in layers {
+                let p = parts[name] ?? [], r = p.reduce(0) { $0 + $1.a.dim(0) }
+                guard r <= Self.rank else { throw ReaderError.message("more than \(Self.rank) add-ons wide") }
+                across.append(concatenated(p.map { $0.a.asType(.float32) * $0.share } + [MLXArray.zeros([Self.rank - r, sizes.0])], axis: 0))
+                var b = concatenated(p.map { $0.b.asType(.float32) } + [MLXArray.zeros([sizes.1, Self.rank - r])], axis: 1)
+                if heads > 0 { b = b.reshaped(heads, 64, 2, -1).transposed(0, 2, 1, 3).reshaped(b.shape) }   // each head's even places, then its odd ones, as in the files
+                down.append(b)
+            }
+            now[file][block + "_a"] = try Self.given(concatenated(across, axis: 1), [1, 1, Self.rank, layers.reduce(0) { $0 + $1.sizes.0 }])
+            now[file][block + "_b"] = try Self.given(concatenated(down, axis: 0), [1, 1, layers.reduce(0) { $0 + $1.sizes.1 }, Self.rank])
         }
         for i in 0 ..< 24 {
-            for (m, n, sizes) in [("attn.qkv", "qkv", (1024, 3072)), ("attn.proj", "proj", (1024, 1024)), ("mlp.gate_proj", "gate_proj", (1024, 4096)), ("mlp.up_proj", "up_proj", (1024, 4096)), ("mlp.down_proj", "down_proj", (4096, 1024))] {
-                try put("vision_tower.blocks.\(i).\(m)", "l\(i)_\(n)", file: i / 6, sizes: sizes)
-            }
+            try put("l\(i)", file: i / 6, [("attn.qkv", (1024, 3072)), ("attn.proj", (1024, 1024)), ("mlp.gate_proj", (1024, 4096)), ("mlp.up_proj", (1024, 4096)), ("mlp.down_proj", (4096, 1024))].map { ("vision_tower.blocks.\(i).\($0)", $1, 0) })
         }
-        for (n, sizes) in [("proj", (1536, 1536)), ("gate_proj", (1536, 4608)), ("up_proj", (1536, 4608)), ("down_proj", (4608, 1536))] { try put("vision_tower.merger.\(n)", "merger_\(n)", file: Self.eyes.last!, sizes: sizes) }
+        try put("merger", file: Self.eyes.last!, [("proj", (1536, 1536)), ("gate_proj", (1536, 4608)), ("up_proj", (1536, 4608)), ("down_proj", (4608, 1536))].map { ("vision_tower.merger.\($0)", $1, 0) })
         for i in 0 ..< Self.layers {
-            for (m, n, sizes, heads) in [("self_attn.q_proj", "q", (1536, 2048), 16), ("self_attn.k_proj", "k", (1536, 1024), 8), ("self_attn.v_proj", "v", (1536, 1024), 0), ("self_attn.o_proj", "o", (2048, 1536), 0), ("mlp.gate_up_proj", "gate", (1536, 9216), 0), ("mlp.down_proj", "down", (4608, 1536), 0)] {
-                try put("language_model.model.layers.\(i).\(m)", "l\(i)_\(n)", file: Self.text.first! + i / 4, sizes: sizes, heads: heads)
-            }
+            try put("l\(i)", file: Self.text.first! + i / 4, [("self_attn.q_proj", (1536, 2048), 16), ("self_attn.k_proj", (1536, 1024), 8), ("self_attn.v_proj", (1536, 1024), 0), ("self_attn.o_proj", (2048, 1536), 0), ("mlp.gate_up_proj", (1536, 9216), 0), ("mlp.down_proj", (4608, 1536), 0)].map { ("language_model.model.layers.\(i).\($0)", $1, $2) })
         }
         addOns = now
     }

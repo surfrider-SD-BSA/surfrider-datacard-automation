@@ -260,13 +260,32 @@ def text(n, first, last):
 
 
 def model(program, inputs, names):
-    """`names`: the add-ons' short names, and the layers they belong to."""
-    for short, name in names.items():
-        high, wide = head[name + ".weight"]["shape"]
-        inputs |= {short + "_a": (1, 1, RANK, wide), short + "_b": (1, 1, high, RANK)}
-    made = {"program": program}  # the builder wants a function that names its inputs
+    """`names`: the add-ons' short names, and the layers they belong to. The add-ons of one block of the model (`l3`, `merger`)
+    come as two inputs, side by side in this order: each input costs the chip time, a tenth of all when they came one by one."""
+    size = {short: head[name + ".weight"]["shape"] for short, name in names.items()}  # high, wide
+    blocks = {}
+    for short in names:
+        blocks.setdefault(short.split("_")[0], []).append(short)
+    plain = list(inputs)
+    for block, parts in blocks.items():
+        inputs |= {
+            block + "_a": (1, 1, RANK, sum(size[s][1] for s in parts)),
+            block + "_b": (1, 1, sum(size[s][0] for s in parts), RANK),
+        }
+
+    def apart(**given):
+        fed = {k: given[k] for k in plain}
+        for block, parts in blocks.items():
+            for side, axis, which in [("_a", 3, 1), ("_b", 2, 0)]:
+                cut = mb.split(
+                    x=given[block + side], split_sizes=[size[s][which] for s in parts], axis=axis
+                )
+                fed |= {s + side: c for s, c in zip(parts, cut, strict=True)}
+        return program(**fed)
+
+    made = {"apart": apart}  # the builder wants a function that names its inputs
     exec(
-        f"def named({', '.join(inputs)}): return program({', '.join(f'{k}={k}' for k in inputs)})",
+        f"def named({', '.join(inputs)}): return apart({', '.join(f'{k}={k}' for k in inputs)})",
         made,
     )
     specs = [mb.TensorSpec(shape, types.fp16) for shape in inputs.values()]

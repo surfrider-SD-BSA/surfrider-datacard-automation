@@ -338,23 +338,24 @@ public final class CardReader {
         defer { chip.finish() }   // also when it is stopped: nothing may change under the chip's hands
         let gh = height / 14, gw = width / 14, first = prompt.firstIndex(of: Int32(Sizes().picture))!, count = gh / 2 * (gw / 2)
         let turns = model.vision.turns(gh: gh, gw: gw)
-        // What may come next, as far as there is room: each digit, then each two, and then what was guessed. Only each
-        // digit where the small size then does: two looks at it, for a longer answer, take a third longer than one at the large.
+        // What may come next, as far as there is room: each digit, then what was guessed, and then each two digits. In the small
+        // size if the first two fit there: two looks at it, for an answer nobody guessed, take a third longer than one at the large.
         func question(_ i: Int, _ words: [Eyes.Word], _ squares: Range<Int>, next: Int32, written: [Int]) throws -> (Eyes.Ask, [[Int]: Int]) {
             var after: [(word: Eyes.Word, behind: Int)] = [], place: [[Int]: Int] = [[]: -1]
-            let small = i >= guesses.count && Eyes.room(after: words.count, small: true) >= 10
-            for length in 1 ... (small ? 1 : 2) where Eyes.room(after: words.count + after.count) >= (length == 1 ? 10 : 100) {
-                let p = next + Int32(written.count + length - 1)
-                for before in length == 1 ? [[]] : digits.map({ [$0] }) { for d in digits { place[before + [d]] = after.count; after.append((Eyes.Word(what: own(Int32(d)), place: (p, p, p)), place[before]!)) } }
-            }
-            for guess in i < guesses.count ? guesses[i].map({ $0.map(Int.init) }) : [] where guess.starts(with: written) {
-                let rest = Array(guess[written.count...])
-                for n in rest.indices where place[Array(rest[...n])] == nil && Eyes.room(after: words.count + after.count) > 0 {
+            let guessed = (i < guesses.count ? guesses[i].map { $0.map(Int.init) } : []).filter { $0.starts(with: written) }.map { Array($0[written.count...]) }
+            let wanted = Set((digits.map { [$0] } + guessed).flatMap { g in g.indices.map { Array(g[...$0]) } }).count
+            let small = Eyes.room(after: words.count, small: true) >= wanted
+            func room() -> Int { Eyes.room(after: words.count + after.count, small: small) }
+            func put(_ answer: [Int]) {
+                for n in answer.indices where place[Array(answer[...n])] == nil && room() > 0 {
                     let p = next + Int32(written.count + n)
-                    place[Array(rest[...n])] = after.count
-                    after.append((Eyes.Word(what: own(Int32(rest[n])), place: (p, p, p)), place[Array(rest[..<n])]!))
+                    place[Array(answer[...n])] = after.count
+                    after.append((Eyes.Word(what: own(Int32(answer[n])), place: (p, p, p)), place[Array(answer[..<n])]!))
                 }
             }
+            if room() >= 10 { for d in digits { put([d]) } }
+            guessed.forEach(put)
+            if !small, room() >= 100 { for a in digits { for b in digits { put([a, b]) } } }
             return (try eyes.ask(words, squares: squares, after: after), place)
         }
         func begin(_ i: Int) throws -> Going {
