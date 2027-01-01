@@ -1,4 +1,6 @@
-"""Puts the handwriting readers' files into the app: readers/glm (2.8 GB, 1.8 after ios/make-eyes.py; not in git).
+"""Puts the handwriting readers' files into the app: readers/glm (not in git).
+
+2.8 GB, and 1.8 after ios/make-eyes.py.
 
     out/venv-vlm/bin/python ios/pack-readers.py MODELS FIXED [OUT]
 
