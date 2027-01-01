@@ -333,8 +333,10 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
     }
     const unread = b.below || (values[i] === 0 && b.beside); // words that no reader made a number of
     if (empty(b) && !unread) return;
-    // "Duct tape 1, confetti 100" was read as 1: several things in one row are a sum.
-    const v = values[i]!, sign = v > 0 && (b.named ?? 0) > 1 ? "sum or note" : mustSee(b, v) ?? (unread ? "word" : null);
+    // "Duct tape 1, confetti 100" was read as 1: several things in one row are a sum. Not with a plain ink number in
+    // the box, that is the total: of 35 such rows on the 13 cleanups none was wrong, and all 7 mistakes this found
+    // were in rows without one (1 January 2027).
+    const v = values[i]!, sign = v > 0 && b.faint && (b.named ?? 0) > 1 ? "sum or note" : mustSee(b, v) ?? (unread ? "word" : null);
     if (sign) { out[i]!.why = sign; always++; return; }
     if (settled(b)) return;
     if (b.faint) {

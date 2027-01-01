@@ -174,9 +174,9 @@ def cleanup(boxes):
             continue  # "paint roller" and no number: one of each thing
         w = (
             "sum or note"
-            if b.get("listed", 0) > 1 and o[k] > 0 and not b["slash"]
+            if b.get("listed", 0) > 1 and o[k] > 0 and not b["slash"] and b.get("faint")
             else always(b, o[k])
-        )  # "duct tape 1, confetti 100" is a sum
+        )  # "duct tape 1, confetti 100" is a sum; with a plain ink number in the box that is the total
         # writing under the last row, or in an "Other" row we call empty (writtenBelow, writtenBeside in the app)
         w = w or ("word" if b.get("below") or (o[k] == 0 and b.get("note")) else None)
         if w:

@@ -209,6 +209,7 @@ describe("what a person looks at", () => {
   it("shows a write-in row that names several things, or names one without a number, within the limit", () => {
     const b = (v: number, more: Partial<ReadBox>): ReadBox => ({ card: "1", row: 110, reads: { clean2: [v, 0.999], count: [v, 0.999] }, tally: null, copy: "", rowCopy: "", writeIn: true, faint: true, ...more });
     expect(readCleanup([b(1, { things: 101, named: 2 })])[0]).toMatchObject({ value: 1, why: "sum or note" });
+    expect(readCleanup([b(1, { things: 101, named: 2, faint: false })])[0]).toMatchObject({ value: 1, why: null }); // an ink number in the box is the total
     expect(readCleanup([b(1, { things: 1, named: 1 })])[0]).toMatchObject({ value: 1, why: null });
     expect(readCleanup([b(0, { things: 2, named: 2 })])[0]).toMatchObject({ value: 2, why: "word" });
     expect(readCleanup([b(0, {})])[0]).toMatchObject({ value: 0, why: null });
