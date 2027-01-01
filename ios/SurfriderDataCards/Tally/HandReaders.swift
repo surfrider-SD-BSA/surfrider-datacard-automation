@@ -172,7 +172,7 @@ actor HandReader {
     #if targetEnvironment(simulator)
     private var asked = 0
     init(engine: URL?) throws {}
-    let eyesTook = 0.0, trouble: String? = nil
+    let eyesTook = 0.0, loads = (files: 0, seconds: 0.0), trouble: String? = nil
     private var folded = false
     func use(_ pass: HandReaders.Pass, for boxes: Int) throws { folded = boxes >= HandReaders.worthFolding }
 
@@ -197,6 +197,7 @@ actor HandReader {
     private var inUse: (pass: HandReaders.Pass, boxes: Int)?
     /// Seconds the Neural Engine has worked.
     var eyesTook: Double { reader.eyesTook }
+    var loads: (files: Int, seconds: Double) { reader.loads }
 
     /// `engine`: the files for the Neural Engine (`HandReaders.engine`).
     init(engine: URL?) throws {
@@ -356,7 +357,7 @@ extension Engine {
             var unread: [[Int]] = []
             for pass in passes {
                 var t = Date(), pictured = 0.0, reading = 0.0
-                let eyesBefore = await reader.eyesTook
+                let eyesBefore = await reader.eyesTook, loadsBefore = await reader.loads
                 func lap() -> Double { defer { t = Date() }; return -t.timeIntervalSinceNow }
                 try await reader.use(pass, for: boxes.count)
                 let ready = lap()
@@ -378,7 +379,8 @@ extension Engine {
                     done += reads.count
                     readersProgress(done, of: all.boxes.count + second + again + third + others * (HandReaders.rest.count + 1) + checks, stage: "hand")
                 }
-                timed.append(String(format: "%@: %d boxes, %d left, ready %.1f s, waiting for pictures %.1f s, reading %.1f s, of which the Neural Engine %.1f s", pass.reader, boxes.count, unread.count, ready, pictured, reading, await reader.eyesTook - eyesBefore))
+                let loads = await reader.loads
+                timed.append(String(format: "%@: %d boxes, %d left, ready %.1f s, waiting for pictures %.1f s, reading %.1f s, of which the Neural Engine %.1f s, and %d files loaded in %.1f s", pass.reader, boxes.count, unread.count, ready, pictured, reading, await reader.eyesTook - eyesBefore, loads.files - loadsBefore.files, loads.seconds - loadsBefore.seconds))
             }
             return unread
         }

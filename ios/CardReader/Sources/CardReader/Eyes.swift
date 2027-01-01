@@ -19,6 +19,7 @@ final class Eyes {
     private let files: [URL]
     private static let eyes = 0 ..< 4, text = 4 ..< 8
     private var loaded: [String: MLModel] = [:]
+    private(set) var loads = (files: 0, seconds: 0.0)
     private var addOns: [[String: MLFeatureValue]] = []
     private var spare: [Int: [[String: MLMultiArray]]] = [:]   // room for what the text half is given, by its size, written anew for each look
 
@@ -40,7 +41,8 @@ final class Eyes {
         let c = MLModelConfiguration()
         c.computeUnits = .cpuAndNeuralEngine
         c.functionName = name
-        let m = try MLModel(contentsOf: files[file], configuration: c)
+        let began = Date(), m = try MLModel(contentsOf: files[file], configuration: c)
+        loads = (loads.files + 1, loads.seconds - began.timeIntervalSinceNow)
         loaded[key] = m
         return m
     }

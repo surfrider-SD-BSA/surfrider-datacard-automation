@@ -113,3 +113,4 @@ try JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: p
 most("reading")
 // The first batch is not in the middle one: the model's files are loaded in it, and sometimes made ready anew.
 print(String(format: "done: %.3f s a picture, %.3f in the middle batch", -t.timeIntervalSinceNow / Double(max(1, out.count)), took.sorted()[took.count / 2]))
+print("files loaded: \(reader.loads.files), \(String(format: "%.1f", reader.loads.seconds)) s")

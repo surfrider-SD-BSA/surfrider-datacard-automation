@@ -67,6 +67,8 @@ public final class CardReader {
     public var waiting = 0
     /// Seconds the Neural Engine has worked so far.
     public var eyesTook: Double { chip.took }
+    /// How often it had to load a file for that, and the seconds that took.
+    public var loads: (files: Int, seconds: Double) { model.eyes?.loads ?? (0, 0) }
     private let chip = Chip()
 
     // Without `withError` a failure in MLX (no memory, or the graphics chip refused) would close the app; with it, it is thrown.
@@ -245,7 +247,7 @@ public final class CardReader {
                 return seen < width * height / 784 && (all[i].sure < Self.sureEnough || seen < Self.squares(pictures[i], width: width, height: height, over: Self.blank).count)
             } : []
             if !unsure.isEmpty {
-                for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, look: .whole)) { all[i] = a }
+                for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, look: .whole, within: look)) { all[i] = a }
             }
             return all
         } catch { letGo(); throw error }
@@ -302,7 +304,7 @@ public final class CardReader {
         filled(Self.squares(gray, width: width, height: height, over: look == .unsureAgain && !onEngine ? Self.blank : look.most), gray, width: width, height: height, look: look)
     }
 
-    private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, look: Look, guesses: [[[Int32]]] = []) throws -> [Answer] {
+    private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, look: Look, within: Look? = nil, guesses: [[[Int32]]] = []) throws -> [Answer] {
         try withError { failure in
             // The chip is given the next layer while it works on this one, so it never stands still waiting to be asked. Not
             // all of them at once (`waiting`): every layer in hand holds memory.
@@ -316,7 +318,8 @@ public final class CardReader {
             }
             let gh = height / 14, gw = width / 14, shown = pictures.map { self.shown($0, width: width, height: height, look: look) }
             if onEngine, let eyes = model.eyes {
-                eyes.only(for: width * height / 784, look)
+                // The second look of `unsureAgain` keeps the files of the first: the next pictures need them, and loading them each time took the phone longer than they saved.
+                eyes.only(for: width * height / 784, within ?? look)
                 let answers = try engineReads(eyes, prompt, pictures, shown: shown, width: width, height: height, most: most, guesses: guesses)
                 try failure.check()
                 return answers
