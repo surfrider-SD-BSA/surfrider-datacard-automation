@@ -9,15 +9,17 @@
  *   next box's digits, and the count of the tallies with the number covered.
  * - A person sees sums, notes and tallies, and the few numbers the readers
  *   strongly disagree on. Everything else is the readers' job.
+ * - Light pencil gets a second look from a reader that was taught on it. It never
+ *   changes a number, only whether a person is asked (`askAgain`).
  */
-export type Reader = "more" | "count" | "full" | "hard" | "crowd" | "bigrow" | "soup" | "clean2" | "marks";
+export type Reader = "more" | "count" | "full" | "hard" | "crowd" | "bigrow" | "soup" | "clean2" | "marks" | "again";
 /** A number and how sure the reader is of it, 0 to 1. */
 export type Reading = readonly [value: number, sure: number];
 
 export interface ReadBox {
   card: string;
   row: number;
-  /** `clean2` always, `count` unless `askSecond` says no, `full` only when `settled` says no, the other six only when `agreed` says no too, and the last of those, `bigrow`, only when `askLast` says so. */
+  /** `clean2` always, `count` unless `askSecond` says no, `full` only when `settled` says no, the other six only when `agreed` says no too, and the last of those, `bigrow`, only when `askLast` says so. `again` where `askAgain` says so. */
   reads: Partial<Record<Reader, Reading>>;
   /** Read with the written number covered. Null where that changes nothing (`checksFor`). */
   tally: Reading | null;
@@ -86,6 +88,29 @@ export function settled(b: ReadBox): boolean {
   if (!askSecond(b)) return false;
   const a = get(b, "clean2"), c = get(b, "count");
   return a[0] === c[0] && Math.min(a[1], c[1]) >= SURE;
+}
+
+/**
+ * Light pencil is where most mistakes got past a person: 28 of 43 on the 13
+ * cleanups. A reader taught on such rows looks at them once more, except where
+ * the first one is this sure there is nothing, three in four of them.
+ *
+ * It does not change the number, it misreads too many others for that. A person
+ * is asked where it does not believe the number, and is not where only the first
+ * two readers disagreed and it is very sure. On the 13 cleanups 33 mistakes get
+ * past a person instead of 43, and 610 boxes are shown instead of 643. Chosen on
+ * 6 of them, then tried once on the other 7 (1 January 2027).
+ */
+export function askAgain(b: ReadBox): boolean {
+  const [v, sure] = get(b, "clean2");
+  return !!b.faint && !b.slash && (v > 0 || 1 - sure > AGAIN_ASK);
+}
+const AGAIN_ASK = 0.0025, AGAIN_SURE = 0.99;
+
+/** How sure the second look is of our number; null where it was not asked. */
+function secondLook(b: ReadBox, ours: number): number | null {
+  const a = b.reads.again;
+  return a && askAgain(b) ? (a[0] === ours ? a[1] : 0) : null;
 }
 
 const THREE: readonly Reader[] = ["clean2", "count", "full"];
@@ -314,7 +339,7 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
     if (settled(b)) return;
     if (b.faint) {
       const d = doubt(b, FIRST, v);
-      if (d > FAINT_DOUBT) out[i]!.why = "readers disagree";
+      if (d > FAINT_DOUBT) { if ((secondLook(b, v) ?? 0) < AGAIN_SURE) out[i]!.why = "readers disagree"; }
       else if (d > 0.01) line.push({ i, doubt: d });
       return;
     }
@@ -325,6 +350,7 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   });
   line.sort((a, b) => b.doubt - a.doubt);
   for (const { i } of line.filter((l) => l.doubt > WORTH_A_LOOK).slice(0, Math.max(0, MOST_SHOWN - always))) out[i]!.why ??= "tally or mark";
+  boxes.forEach((b, i) => { if ((secondLook(b, values[i]!) ?? 1) < 0.5) out[i]!.why ??= "readers disagree"; });
   return out;
 }
 

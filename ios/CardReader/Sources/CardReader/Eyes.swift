@@ -1,6 +1,6 @@
 // The readers on Apple's Neural Engine, which does not heat the phone as the graphics chip does. Eight Core ML files, four
 // for the picture half and four for the text half, with the model's own weights in them (ios/make-eyes.py). A reader's
-// add-ons are handed over with every picture, so that the chip is set up once for all nine.
+// add-ons are handed over with every picture, so that the chip is set up once for all ten.
 //
 // The text half takes a set number of words, 192 or 320. What room the picture and the question leave is used for the words
 // that may come next, each looking only at the picture, the question and the word before it, so that one look gives what

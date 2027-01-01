@@ -15,7 +15,21 @@ DOUBT = ("marks", "full", "hard", "bigrow", "soup", "crowd", "soup4")
 TALLY = ("more", "count", "marks", "full", "hard", "bigrow", "soup")
 SURE, CAP = 0.995, 40
 FAINT_SHOW, FAINT_LINE = 0.45, 0.01
+AGAIN_ASK, AGAIN_SURE = 0.0025, 0.99  # the second look at light pencil (1 Jan 2027)
 WORTH_A_LOOK = 0.02  # tallies and odd marks the readers are surer of are not shown
+
+
+def ask_again(b):
+    """Whether the reader taught on light pencil looks at a box: not where there is surely nothing."""
+    v, sure = b["reads"]["clean2"]
+    return bool(b.get("faint")) and not b.get("slash") and (v > 0 or 1 - sure > AGAIN_ASK)
+
+
+def second_look(b, ours):
+    """How sure that reader is of our number, None where it was not asked. It never changes the number."""
+    if not b.get("again") or not ask_again(b):
+        return None
+    return b["again"][1] if b["again"][0] == ours else 0
 
 
 def number(s):
@@ -173,7 +187,8 @@ def cleanup(boxes):
         if b.get("faint"):
             d = share(b["reads"], ("clean2", "count"), o[k])
             if d > FAINT_SHOW:
-                why[k] = "readers disagree"
+                if (second_look(b, o[k]) or 0) < AGAIN_SURE:
+                    why[k] = "readers disagree"
             elif d > FAINT_LINE:
                 line.append((d, k))
             continue
@@ -188,4 +203,8 @@ def cleanup(boxes):
     room = max(0, CAP - sum(w != "readers disagree" for w in why.values()))
     for _, k in sorted((x for x in line if x[0] > WORTH_A_LOOK), key=lambda x: -x[0])[:room]:
         why.setdefault(k, "tally or mark")
+    for k, b in boxes.items():
+        sure = second_look(b, o[k])
+        if sure is not None and sure < 0.5:
+            why.setdefault(k, "readers disagree")
     return o, why

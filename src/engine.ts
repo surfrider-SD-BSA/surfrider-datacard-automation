@@ -62,6 +62,7 @@ import * as pictures from "./lib/reader-pictures";
 import {
   answer,
   askLast,
+  askAgain,
   askSecond,
   checksFor,
   readCleanup,
@@ -765,6 +766,11 @@ function handSecond() {
   return { boxes: [...state.handBoxes.values()].filter(askSecond).map((b) => [Number(b.card), b.row]) };
 }
 
+/** Light pencil that a reader taught on it looks at once more. */
+function handAgain() {
+  return { boxes: [...state.handBoxes.values()].filter(askAgain).map((b) => [Number(b.card), b.row]) };
+}
+
 /**
  * After the first two readers: the boxes they do not settle, which a third reads
  * (not the `faint` ones, those are the first two's alone), and the boxes for each
@@ -991,6 +997,7 @@ const METHODS: Record<string, (params: any) => unknown | Promise<unknown>> = {
   secondOpinions,
   handStart,
   handSecond,
+  handAgain,
   handPictures,
   handReads,
   handUnsettled,
