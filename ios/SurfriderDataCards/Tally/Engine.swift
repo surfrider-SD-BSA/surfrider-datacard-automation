@@ -329,7 +329,9 @@ final class Engine: NSObject, ObservableObject {
         // Before the handwriting readers: a thing named with no number beside it is one of them (`handFinish`).
         await readWriteIns(on: &result)
         // The handwriting readers' numbers stand on their own. Should they fail, the scan is read as it was before them.
-        if hand, let cards = try? await handReading() {
+        var cards: [ScanCard]?
+        if hand { do { cards = try await handReading() } catch { Self.handTimes.append("the handwriting readers failed: \(error)") } }
+        if let cards {
             result.cards = cards
         } else {
             result.olderReaders = true
