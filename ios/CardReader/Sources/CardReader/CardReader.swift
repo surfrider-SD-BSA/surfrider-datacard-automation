@@ -153,10 +153,22 @@ public final class CardReader {
 
     /// Several pictures of one size. Each is looked at on its own; their answers are written side by side, a word of every
     /// one at a time, which costs little more than one answer.
-    public func read(_ pictures: [[UInt8]], width: Int, height: Int, most: Int = 8) throws -> [Answer] {
+    ///
+    /// `quickly`: first without the blank squares, in half the time, and then whole where the reader is not `sureEnough`.
+    /// Long rows of tallies are miscounted without the paper between them (2 more wrong in 220), but every answer that
+    /// changed was one the reader was under 0.98 sure of.
+    public func read(_ pictures: [[UInt8]], width: Int, height: Int, most: Int = 8, quickly: Bool = false) throws -> [Answer] {
         guard let prompt = fixed.prompts["\(width)x\(height)"] else { throw ReaderError.message("no question for \(width)x\(height)") }
-        do { return try readNow(prompt, pictures, width: width, height: height, most: most) } catch { letGo(); throw error }
+        do {
+            var all = try readNow(prompt, pictures, width: width, height: height, most: most, whole: !quickly)
+            let unsure = quickly ? all.indices.filter { all[$0].sure < Self.sureEnough } : []
+            if !unsure.isEmpty {
+                for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, whole: true)) { all[i] = a }
+            }
+            return all
+        } catch { letGo(); throw error }
     }
+    static let sureEnough = 0.98
 
     /// Waits for what the chip still has in hand and forgets how it ended. iOS refuses work that is waiting when the app
     /// leaves the screen, and MLX keeps that refusal for whoever asks next, which would fail the next picture too.
@@ -168,11 +180,11 @@ public final class CardReader {
     /// looks for is 14 darker than the paper.
     static let blank = 4
 
-    /// The 28 x 28 squares with anything in them, in reading order. The model is not shown the others, half of a picture:
-    /// bare paper, and the filler round the box and the row. What it is shown stays where it was.
-    static func squares(_ gray: [UInt8], width: Int, height: Int) -> [Int32] {
+    /// The 28 x 28 squares with anything in them, in reading order; all of them if `whole`. The others are half of a
+    /// picture: bare paper, and the filler round the box and the row. What the model is shown stays where it was.
+    static func squares(_ gray: [UInt8], width: Int, height: Int, whole: Bool) -> [Int32] {
         let n = 28, across = width / n, all = 0 ..< (height / n) * across
-        let kept = gray.withUnsafeBufferPointer { g in
+        let kept = whole ? Array(all) : gray.withUnsafeBufferPointer { g in
             all.filter { k in
                 let x = k % across * n, y = k / across * n
                 var low = UInt8.max, high = UInt8.min
@@ -183,7 +195,7 @@ public final class CardReader {
         return (kept.isEmpty ? Array(all) : kept).map(Int32.init)
     }
 
-    private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int) throws -> [Answer] {
+    private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, whole: Bool) throws -> [Answer] {
         try withError { failure in
             // The chip is given the next layer while it works on this one, so it never stands still waiting to be asked. Not
             // all of them at once (`waiting`): every layer in hand holds memory.
@@ -196,7 +208,7 @@ public final class CardReader {
                 try failure.check()
             }
             let begun = try pictures.map { gray in
-                let b = try model.start(prompt: prompt, pieces: input(gray, width: width, height: height), squares: Self.squares(gray, width: width, height: height),
+                let b = try model.start(prompt: prompt, pieces: input(gray, width: width, height: height), squares: Self.squares(gray, width: width, height: height, whole: whole),
                                         gh: height / 14, gw: width / 14, step: step)
                 try step([b.scores] + b.memo.keys.compactMap { $0 } + b.memo.values.compactMap { $0 })
                 return b

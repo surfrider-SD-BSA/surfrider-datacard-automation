@@ -26,6 +26,9 @@ enum HandReaders {
         let addOns: [String: Float]
         /// The longest answer, in the model's word pieces.
         var most = 8
+        /// Without the blank parts of the picture first, and whole only where the reader is then unsure (`CardReader.read`).
+        /// Not for the checks: their answers are read for what they hint at, sure or not.
+        var quickly = true
     }
 
     /// The first reads every box, the second every one but the surely empty. Where they agree and are both very sure, no other reader is needed.
@@ -42,8 +45,8 @@ enum HandReaders {
     ]
     /// The tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
     /// Which boxes each is for: `checksFor` in src/lib/reader-rules.ts.
-    static let tallies = Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1])
-    static let copy = Pass(reader: "copy", picture: "copy", addOns: [:], most: 24), copyRow = Pass(reader: "copyrow", picture: "copyrow", addOns: [:], most: 48)
+    static let tallies = Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1], quickly: false)
+    static let copy = Pass(reader: "copy", picture: "copy", addOns: [:], most: 24, quickly: false), copyRow = Pass(reader: "copyrow", picture: "copyrow", addOns: [:], most: 48, quickly: false)
 
     /// Pictures read at a time.
     static let together = 8
@@ -88,7 +91,7 @@ actor HandReader {
         asked += 1
         let name = folder.appendingPathComponent("ask-\(ProcessInfo.processInfo.processIdentifier)-\(asked)"), reply = name.appendingPathExtension("reply")
         try gray.write(to: name.appendingPathExtension("gray"))
-        let ask: [String: Any] = ["width": width, "height": height, "most": pass.most, "addOns": pass.addOns, "fold": folded]
+        let ask: [String: Any] = ["width": width, "height": height, "most": pass.most, "addOns": pass.addOns, "fold": folded, "quickly": pass.quickly]
         try JSONSerialization.data(withJSONObject: ask).write(to: name.appendingPathExtension("json"), options: .atomic)
         while !FileManager.default.fileExists(atPath: reply.path) { try await Task.sleep(nanoseconds: 20_000_000) }
         defer { try? FileManager.default.removeItem(at: reply) }
@@ -130,7 +133,7 @@ actor HandReader {
 
     func read(_ pass: HandReaders.Pass, gray: Data, width: Int, height: Int) async throws -> [Answer] {
         let pictures = stride(from: 0, to: gray.count, by: width * height).map { [UInt8](gray[$0 ..< $0 + width * height]) }
-        return try await onScreen { try reader.read(pictures, width: width, height: height, most: pass.most) }.map { Answer(text: $0.text, sure: $0.sure) }
+        return try await onScreen { try reader.read(pictures, width: width, height: height, most: pass.most, quickly: pass.quickly) }.map { Answer(text: $0.text, sure: $0.sure) }
     }
     #endif
 }
@@ -277,7 +280,13 @@ enum ReaderTiming {
             if what == "scan" {
                 let pdf = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.pathExtension == "pdf" }!
                 let began = Date()
-                let result = try await engine.process(pdf: pdf) { _ in }
+                var told = ""
+                let result = try await engine.process(pdf: pdf) { p in
+                    let now = "\(p.stage) \(Int(p.fraction * 20) * 5)%"   // how far it got, should the app be closed meanwhile
+                    guard now != told else { return }
+                    told = now
+                    note("\(Int(-began.timeIntervalSinceNow)) s: \(now), heat \(ProcessInfo.processInfo.thermalState.rawValue), on screen \(UIApplication.shared.applicationState == .active)")
+                }
                 let boxes = result.cards.flatMap { c in c.cells.map { ["card": c.cardNumber, "row": $0.row, "value": $0.prefill?.value ?? -1, "why": $0.prefill?.why ?? ""] as [String: Any] } }
                 try JSONSerialization.data(withJSONObject: boxes).write(to: out.appendingPathComponent("boxes.json"))
                 note("scan: \(result.cards.count) cards, \(boxes.count) boxes, \(Int(-began.timeIntervalSinceNow)) s, most memory \(gb(Memory.peakMemory)), heat \(ProcessInfo.processInfo.thermalState.rawValue)")
@@ -304,7 +313,7 @@ enum ReaderTiming {
                 var said: [[String: Any]] = []
                 for start in stride(from: 0, to: min(n, set.keys.count), by: HandReaders.together) {
                     let part = start ..< min(start + HandReaders.together, n, set.keys.count)
-                    let answers = try reader.read(part.map { [UInt8](gray[$0 * size ..< ($0 + 1) * size]) }, width: set.width, height: set.height, most: pass.most)
+                    let answers = try reader.read(part.map { [UInt8](gray[$0 * size ..< ($0 + 1) * size]) }, width: set.width, height: set.height, most: pass.most, quickly: pass.quickly)
                     for (i, a) in zip(part, answers) { said.append(["key": set.keys[i], "text": a.text, "conf": a.sure]) }
                 }
                 try JSONSerialization.data(withJSONObject: said).write(to: out.appendingPathComponent("\(pass.reader)-\(waiting).json"))

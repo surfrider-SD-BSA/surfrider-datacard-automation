@@ -1,4 +1,4 @@
-// phone-read MODEL_FOLDER PICS/SET-KIND OUT.json [--lora FOLDER[:SHARE]]... [--half] [--most N] [--only N] [--keys FILE] [--check]
+// phone-read MODEL_FOLDER PICS/SET-KIND OUT.json [--lora FOLDER[:SHARE]]... [--half] [--quickly] [--most N] [--only N] [--keys FILE] [--check]
 // Reads every picture of a set with one reader, in the phone's own engine, and says how long it took and the most memory it used.
 // phone-read --serve FOLDER READERS_FOLDER: reads for the app in the simulator, where MLX does not run (HandReaders.standIn).
 import CardReader
@@ -6,7 +6,7 @@ import Foundation
 import MLX
 
 setvbuf(stdout, nil, _IOLBF, 0)
-var args = Array(CommandLine.arguments.dropFirst()), loras: [(String, Float)] = [], most = 8, only = Int.max, keys: Set<String>?, half = false, check = false, plain: [String] = []
+var args = Array(CommandLine.arguments.dropFirst()), loras: [(String, Float)] = [], most = 8, only = Int.max, keys: Set<String>?, half = false, check = false, quickly = false, plain: [String] = []
 while !args.isEmpty {
     let a = args.removeFirst()
     switch a {
@@ -15,6 +15,7 @@ while !args.isEmpty {
     case "--only": only = Int(args.removeFirst())!
     case "--keys": keys = Set(try JSONDecoder().decode([String].self, from: Data(contentsOf: URL(fileURLWithPath: args.removeFirst()))))   // only these boxes
     case "--half": half = true
+    case "--quickly": quickly = true
     case "--check": check = true
     default: plain.append(a)
     }
@@ -22,7 +23,7 @@ while !args.isEmpty {
 let waiting = Int(ProcessInfo.processInfo.environment["WAITING"] ?? "") ?? 1   // as on a phone with memory to spare; 0: as on one without
 let fold = ProcessInfo.processInfo.environment["FOLD"] == "1"   // the add-ons put into the model's own weights
 if plain.first == "--serve" {
-    struct Ask: Decodable { let width: Int, height: Int, most: Int, addOns: [String: Float], fold: Bool? }
+    struct Ask: Decodable { let width: Int, height: Int, most: Int, addOns: [String: Float], fold: Bool?, quickly: Bool? }
     let folder = URL(fileURLWithPath: plain[1]), readers = URL(fileURLWithPath: plain[2]), files = FileManager.default
     let reader = try CardReader(model: readers, fixed: readers.appendingPathComponent("fixed.json"))
     reader.waiting = waiting
@@ -40,7 +41,7 @@ if plain.first == "--serve" {
                 print("\(read) read, now", ask.addOns.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: " + "))
             }
             let gray = [UInt8](try Data(contentsOf: picture)), size = ask.width * ask.height
-            let answers: [[String: Any]] = try reader.read(stride(from: 0, to: gray.count, by: size).map { Array(gray[$0 ..< $0 + size]) }, width: ask.width, height: ask.height, most: ask.most)
+            let answers: [[String: Any]] = try reader.read(stride(from: 0, to: gray.count, by: size).map { Array(gray[$0 ..< $0 + size]) }, width: ask.width, height: ask.height, most: ask.most, quickly: ask.quickly ?? false)
                 .map { ["text": $0.text, "conf": $0.sure] }
             read += answers.count
             try JSONSerialization.data(withJSONObject: answers).write(to: name.appendingPathExtension("reply"), options: .atomic)
@@ -87,7 +88,7 @@ if check {
 let together = Int(ProcessInfo.processInfo.environment["TOGETHER"] ?? "") ?? 8, which = (0 ..< n).filter { keys?.contains(set.keys[$0]) ?? true }
 for start in stride(from: 0, to: which.count, by: together) {
     let part = Array(which[start ..< min(start + together, which.count)])
-    let answers = try reader.read(part.map { [UInt8](bytes[$0 * size ..< ($0 + 1) * size]) }, width: set.width, height: set.height, most: most)
+    let answers = try reader.read(part.map { [UInt8](bytes[$0 * size ..< ($0 + 1) * size]) }, width: set.width, height: set.height, most: most, quickly: quickly)
     for (i, a) in zip(part, answers) { out.append(["key": set.keys[i], "text": a.text, "conf": a.sure, "tokens": a.tokens]) }
     if start / together % max(1, which.count / together / 20) == 0 { print(String(format: "%d of %d, %.0f s", out.count, which.count, -t.timeIntervalSinceNow)) }
 }
