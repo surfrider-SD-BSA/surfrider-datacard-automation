@@ -21,11 +21,12 @@ while !args.isEmpty {
     }
 }
 let waiting = Int(ProcessInfo.processInfo.environment["WAITING"] ?? "") ?? 1   // as on a phone with memory to spare; 0: as on one without
+let eyes = ProcessInfo.processInfo.environment["EYES"].map { URL(fileURLWithPath: $0) }   // the picture half on the Neural Engine
 let fold = ProcessInfo.processInfo.environment["FOLD"] == "1"   // the add-ons put into the model's own weights
 if plain.first == "--serve" {
     struct Ask: Decodable { let width: Int, height: Int, most: Int, addOns: [String: Float], fold: Bool?, look: String? }
     let folder = URL(fileURLWithPath: plain[1]), readers = URL(fileURLWithPath: plain[2]), files = FileManager.default
-    let reader = try CardReader(model: readers, fixed: readers.appendingPathComponent("fixed.json"))
+    let reader = try CardReader(model: readers, fixed: readers.appendingPathComponent("fixed.json"), eyes: eyes)
     reader.waiting = waiting
     var using: ([String: Float], Bool)?, read = 0
     print("ready")
@@ -54,7 +55,7 @@ let model = URL(fileURLWithPath: plain[0]), pics = plain[1], folder = URL(fileUR
 Memory.cacheLimit = (Int(ProcessInfo.processInfo.environment["CACHE"] ?? "") ?? 256) << 20
 func most(_ what: String) { print(String(format: "  %@: now %.2f GB, at most %.2f, kept spare %.2f", what, Double(Memory.activeMemory) / 1e9, Double(Memory.peakMemory) / 1e9, Double(Memory.cacheMemory) / 1e9)); Memory.peakMemory = 0 }
 var t = Date()
-let reader = try CardReader(model: model, fixed: folder.appendingPathComponent("fixed.json"))
+let reader = try CardReader(model: model, fixed: folder.appendingPathComponent("fixed.json"), eyes: eyes)
 reader.waiting = waiting
 print(String(format: "loaded in %.1f s, %.2f GB", -t.timeIntervalSinceNow, Double(Memory.activeMemory) / 1e9))
 most("model in")
@@ -70,7 +71,6 @@ t = Date()
 try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold)
 print(String(format: "reader put in in %.2f s", -t.timeIntervalSinceNow))
 most("reader in")
-if let eyes = ProcessInfo.processInfo.environment["EYES"] { t = Date(); try reader.useEyes(URL(fileURLWithPath: eyes), "s", sizes: [576, 1040]); print("eyes in", -t.timeIntervalSinceNow) }
 let set = try JSONDecoder().decode(Set_.self, from: Data(contentsOf: URL(fileURLWithPath: pics + ".json")))
 let bytes = try Data(contentsOf: URL(fileURLWithPath: pics + ".gray"), options: .mappedIfSafe), size = set.width * set.height
 var out: [[String: Any]] = []; t = Date(); let n = min(only, set.keys.count)
@@ -95,4 +95,4 @@ for start in stride(from: 0, to: which.count, by: together) {
 }
 try JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: plain[2]))
 most("reading")
-print("eyes", reader.eyesTook); print(String(format: "done: %.3f s a picture", -t.timeIntervalSinceNow / Double(max(1, out.count))))
+print("eyes", reader.eyesTook / Double(max(1, out.count))); print(String(format: "done: %.3f s a picture", -t.timeIntervalSinceNow / Double(max(1, out.count))))

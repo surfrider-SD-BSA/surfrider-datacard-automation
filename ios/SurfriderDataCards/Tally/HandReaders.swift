@@ -57,6 +57,12 @@ enum HandReaders {
 
     static let folder = Bundle.main.url(forResource: "readers", withExtension: nil)?.appendingPathComponent("glm")
 
+    /// The picture half for the Neural Engine, where the app has it and iOS can use it; without it the graphics chip does that half too.
+    static var eyes: URL? {
+        guard #available(iOS 18, *), let folder, FileManager.default.fileExists(atPath: folder.appendingPathComponent("eyes-a.mlmodelc").path) else { return nil }
+        return folder
+    }
+
     /// The most memory a reading was seen to take on an iPhone 16, 3.45 GB, and some to spare.
     private static let memoryNeeded = 3_700_000_000
 
@@ -83,6 +89,7 @@ actor HandReader {
     #if targetEnvironment(simulator)
     private var asked = 0
     init() throws {}
+    let eyesTook = 0.0
     private var folded = false
     func use(_ pass: HandReaders.Pass, for boxes: Int) throws { folded = boxes >= HandReaders.worthFolding }
 
@@ -101,11 +108,13 @@ actor HandReader {
     #else
     private let reader: CardReader
     private let folder: URL
+    /// Seconds the Neural Engine has worked.
+    var eyesTook: Double { reader.eyesTook }
 
     init() throws {
         guard let folder = HandReaders.folder else { throw EngineError.failed("the readers are not in the app") }
         self.folder = folder
-        reader = try CardReader(model: folder, fixed: folder.appendingPathComponent("fixed.json"))
+        reader = try CardReader(model: folder, fixed: folder.appendingPathComponent("fixed.json"), eyes: HandReaders.eyes)
         reader.waiting = 1
         reader.mayGoOn = { OnScreen.now.here }
     }
@@ -216,6 +225,7 @@ extension Engine {
             guard !boxes.isEmpty else { return }
             for pass in passes {
                 var t = Date(), pictured = 0.0, reading = 0.0
+                let eyesBefore = await reader.eyesTook
                 func lap() -> Double { defer { t = Date() }; return -t.timeIntervalSinceNow }
                 try await reader.use(pass, for: boxes.count)
                 let ready = lap()
@@ -236,7 +246,7 @@ extension Engine {
                     done += part.count
                     readersProgress(done, of: all.boxes.count + second + third + others * HandReaders.rest.count + checks, stage: "hand")
                 }
-                timed.append(String(format: "%@: %d boxes, ready %.1f s, waiting for pictures %.1f s, reading %.1f s", pass.reader, boxes.count, ready, pictured, reading))
+                timed.append(String(format: "%@: %d boxes, ready %.1f s, waiting for pictures %.1f s, reading %.1f s, of which the Neural Engine %.1f s", pass.reader, boxes.count, ready, pictured, reading, await reader.eyesTook - eyesBefore))
             }
         }
         try await run([HandReaders.first], over: all.boxes)

@@ -278,10 +278,9 @@ final class CardModel: Module {
     }
 
     /// The scores of the first word of the answer, and the place the next one goes.
-    func start(prompt: [Int32], pieces: MLXArray, squares: [Int32], gh: Int, gw: Int, step: Step) throws -> Begun {
+    func start(prompt: [Int32], squares: [Int32], gh: Int, gw: Int, step: Step, seen: MLXArray) throws -> Begun {
         let memo = Memo()
-        let seen = try eyes.map { try $0.see(pieces, squares: squares, turns: vision.turns(gh: gh, gw: gw)) } ?? vision(pieces, squares: squares, gh: gh, gw: gw, step: step), first = prompt.firstIndex(of: Int32(s.picture))!, count = gh / 2 * (gw / 2)
-        try step([seen])
+        let first = prompt.firstIndex(of: Int32(s.picture))!, count = gh / 2 * (gw / 2)
         let words = text.model.embed(MLXArray(prompt, [1, prompt.count]))
         let x = concatenated([words[0..., ..<first, 0...], seen.asType(words.dtype).expandedDimensions(axis: 0), words[0..., (first + count)..., 0...]], axis: 1)
         var t: [Int32] = [], d: [Int32] = [], a: [Int32] = [], next = Int32(0)

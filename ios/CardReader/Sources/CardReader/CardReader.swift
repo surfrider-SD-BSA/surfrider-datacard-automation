@@ -57,28 +57,26 @@ public final class CardReader {
     private let file: URL
     /// The layers whose weights now hold a reader's add-ons (`fold`).
     private var folded: Set<String> = []
-    /// The picture half on the Neural Engine, `folder`/`name`PIECESa and b for each size.
-    public func useEyes(_ folder: URL, _ name: String, sizes: [Int]) throws {
-        model.eyes = try Eyes(Dictionary(uniqueKeysWithValues: sizes.map { n in (n, ["a", "b"].map { folder.appendingPathComponent("\(name)\(n)\($0).mlmodelc") }) }))
-    }
-    public var eyesTook: Double { model.eyes.map { $0.took / Double(max($0.pictures, 1)) } ?? 0 }
-
     /// Asked before every piece of work for the graphics chip; false makes `use` and `read` throw `ReaderError.stopped`.
     public var mayGoOn: () -> Bool = { true }
     /// Pieces of work the chip has waiting at most, besides the one it is at. 1 is a fifth faster than 0, where each is
     /// waited for, and takes little more memory; 2 is no faster than 1. The answers are the same.
     public var waiting = 0
+    /// Seconds the Neural Engine has worked so far.
+    public private(set) var eyesTook = 0.0
 
     // Without `withError` a failure in MLX (no memory, or the graphics chip refused) would close the app; with it, it is thrown.
 
-    public init(model folder: URL, fixed file: URL) throws {
+    /// `eyes`: the folder with the picture half for the Neural Engine. Without it the graphics chip does that too.
+    public init(model folder: URL, fixed file: URL, eyes: URL? = nil) throws {
         Memory.cacheLimit = 256 << 20   // spare memory kept for the next picture, no more than this
         fixed = try JSONDecoder().decode(Fixed.self, from: Data(contentsOf: file))
         self.file = folder.appendingPathComponent("model.safetensors")
-        let weights = CardModel.named(try loadArrays(url: self.file))
-        try model.update(parameters: ModuleParameters.unflattened(weights), verify: [.all])
+        if let eyes { model.eyes = Eyes(eyes) }
+        let weights = CardModel.named(try loadArrays(url: self.file)).filter { eyes == nil || !$0.key.hasPrefix("vision_tower.") }
+        try model.update(parameters: ModuleParameters.unflattened(weights), verify: eyes == nil ? [.all] : [.noUnusedKeys, .shapeMismatch])
         var swapped: [(String, Module)] = []
-        for (path, module) in model.leafModules().flattened() where !path.hasSuffix("lm_head") {
+        for (path, module) in model.leafModules().flattened() where !path.hasSuffix("lm_head") && (eyes == nil || !path.hasPrefix("vision_tower.")) {
             guard let linear = module as? Linear else { continue }
             let layer = AddOnLinear(weight: linear.weight, bias: linear.bias)
             layers[path] = layer
@@ -86,20 +84,22 @@ public final class CardReader {
         }
         model.update(modules: ModuleChildren.unflattened(swapped))
         model.train(false)
-        try withError { eval(model) }
+        try withError { if eyes == nil { eval(model) } else { eval(model.text) } }
     }
 
     /// Puts a reader's add-ons in, each with its share (an averaged reader is several at once); none: the plain model.
     /// `fold`: they are added into the model's own weights, in full precision and rounded once, and a picture then costs no
     /// more than with the plain model. Takes a second or so, for the model is read from its file again.
     public func use(_ addOns: [(AddOn, share: Float)], fold: Bool = false) throws {
-        var parts: [String: [(a: MLXArray, b: MLXArray, share: Float)]] = [:]
+        var parts: [String: [(a: MLXArray, b: MLXArray, share: Float)]] = [:], seeing = parts
         for (addOn, share) in addOns {
             for (path, w) in addOn.layers {
+                if model.eyes != nil, path.hasPrefix("vision_tower.") { seeing[path, default: []].append((w.a, w.b, addOn.scale * share)); continue }
                 guard layers[path] != nil else { throw ReaderError.message("no layer \(path)") }
                 parts[path, default: []].append((w.a.T, w.b.T, addOn.scale * share))
             }
         }
+        try model.eyes?.use(seeing)
         try unfold(except: fold ? Set(parts.keys) : [])
         if fold { return try self.fold(parts) }
         folded = []
@@ -179,7 +179,7 @@ public final class CardReader {
         guard let prompt = fixed.prompts["\(width)x\(height)"] else { throw ReaderError.message("no question for \(width)x\(height)") }
         do {
             var all = try readNow(prompt, pictures, width: width, height: height, most: most, look: look)
-            let unsure = look == .unsureAgain ? all.indices.filter { all[$0].sure < Self.sureEnough } : []
+            let unsure = look == .unsureAgain && !(model.eyes != nil && width * height / 784 * 4 <= Eyes.pieces[0]) ? all.indices.filter { all[$0].sure < Self.sureEnough } : []
             if !unsure.isEmpty {
                 for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, look: .whole)) { all[i] = a }
             }
@@ -216,9 +216,9 @@ public final class CardReader {
 
     /// The Neural Engine takes pictures of set sizes: the room left over is filled with the least even of the squares left out.
     private func filled(_ squares: [Int32], _ gray: [UInt8], width: Int, height: Int) -> [Int32] {
-        guard let eyes = model.eyes else { return squares }
+        guard model.eyes != nil else { return squares }
         let all = width * height / 784
-        guard let size = eyes.sizes.first(where: { $0 >= squares.count }), size < all else { return (0 ..< all).map(Int32.init) }
+        guard let size = Eyes.size(for: squares.count).map({ $0 / 4 }), size < all else { return (0 ..< all).map(Int32.init) }
         let has = Set(squares), n = 28, across = width / n
         let spread = { (k: Int) -> Int in
             var low = UInt8.max, high = UInt8.min
@@ -241,9 +241,13 @@ public final class CardReader {
                 if inHand.count > self.waiting { eval(inHand.removeFirst()) }
                 try failure.check()
             }
-            let begun = try pictures.map { gray in
-                let b = try model.start(prompt: prompt, pieces: input(gray, width: width, height: height), squares: filled(Self.squares(gray, width: width, height: height, over: look.most), gray, width: width, height: height),
-                                        gh: height / 14, gw: width / 14, step: step)
+            let gh = height / 14, gw = width / 14, shown = pictures.map { filled(Self.squares($0, width: width, height: height, over: look.most), $0, width: width, height: height) }
+            let looking = try model.eyes.map { eyes in Eyes.Looking(try zip(pictures, shown).map { try eyes.ask(input($0, width: width, height: height), squares: $1, turns: model.vision.turns(gh: gh, gw: gw)) }) }
+            defer { looking?.stop(); eyesTook += looking?.took ?? 0 }
+            let begun = try pictures.indices.map { i in
+                let seen = try looking.map { try $0.seen(i) } ?? model.vision(input(pictures[i], width: width, height: height), squares: shown[i], gh: gh, gw: gw, step: step)
+                try step([seen])
+                let b = try model.start(prompt: prompt, squares: shown[i], gh: gh, gw: gw, step: step, seen: seen)
                 try step([b.scores] + b.memo.keys.compactMap { $0 } + b.memo.values.compactMap { $0 })
                 return b
             }
