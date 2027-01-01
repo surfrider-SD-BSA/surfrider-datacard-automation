@@ -3,14 +3,15 @@
     PYTHON ios/make-eyes.py MODEL [OUT]        (PYTHON with coremltools 9; takes about a minute)
 
 MODEL is the model.safetensors ios/pack-readers.py writes, OUT the app's readers/glm. Makes, for CardReader's Eyes.swift:
-  eyes-a, eyes-b  the picture half, 12 layers each, for pictures of 640 and of 1040 pieces
-  text-a, text-b  the text half, 8 layers each, for 320 words: a picture of 1040 pieces with its question is 272, and the longest
+  eyes-a to -d    the picture half, 6 layers each, for pictures of 640 and of 1040 pieces
+  text-a to -d    the text half, 4 layers each, for 320 words: a picture of 1040 pieces with its question is 272, and the longest
                   answer 48; one of 640 leaves room to try every number of one and two digits at once (Eyes.swift)
   shared.json     where in those files the large weights are, and the scales of their rows: the graphics chip reads them there too, for large
                   pictures, and for everything on iOS 17
   model.safetensors  the weights that are not in them
-iOS keeps a prepared copy of a file's weights for each size, 0.2 GB a file, on the phone and in memory while it is loaded
-(where the app's own count does not show it), so there are as few sizes as will do.
+iOS keeps a prepared copy of a file's weights for each size, 0.1 GB a file, on the phone and in memory while it is loaded
+(where the app's own count does not show it), so there are as few sizes as will do. While it makes
+one it needs many times that for a moment, which is why the files are small.
 Add-ons are inputs, so that one file serves all readers. The maths is Model.swift's.
 """
 import hashlib, json, re, shutil, struct, subprocess, sys, tempfile
@@ -170,7 +171,7 @@ places = {}
 out.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
-    for name, make, sizes, first, last in [("eyes-a", eyes, PIECES, 0, 12), ("eyes-b", eyes, PIECES, 12, 24), ("text-a", text, [WORDS], 0, 8), ("text-b", text, [WORDS], 8, 16)]:
+    for name, make, sizes, first, last in [(f"eyes-{c}", eyes, PIECES, i * 6, i * 6 + 6) for i, c in enumerate("abcd")] + [(f"text-{c}", text, [WORDS], i * 4, i * 4 + 4) for i, c in enumerate("abcd")]:
         both = MultiFunctionDescriptor()
         for n in sizes:
             make(n, first, last).save(str(t / f"{name}-{n}.mlpackage"))

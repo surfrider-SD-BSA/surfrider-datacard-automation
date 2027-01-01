@@ -75,6 +75,9 @@ enum HandReaders {
         let wasReady = tidy()
         // It writes gigabytes on the way, and fails where there is no room. A full phone is left alone, and the graphics chip does the reading.
         let room = (try? URL.cachesDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
+        #if READER_TIMING
+        let roomNeeded = ProcessInfo.processInfo.environment["ROOM"].flatMap { Int64($0) } ?? Self.roomNeeded
+        #endif
         guard wasReady || room > roomNeeded else { noEngine = "\(room / 1_000_000) MB free is too little to get it ready"; return nil }
         do {
             try makeEyesReady(eyes) { step in
@@ -86,6 +89,9 @@ enum HandReaders {
             return eyes
         } catch {
             noEngine = "\(error)"
+            #if READER_TIMING
+            Task { @MainActor in ReaderTiming.note("  setup failed: \(error)") }
+            #endif
             UserDefaults.standard.removeObject(forKey: readyKey)
             _ = tidy()
             return nil

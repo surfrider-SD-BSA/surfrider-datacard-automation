@@ -1,5 +1,5 @@
-// The readers on Apple's Neural Engine, which does not heat the phone as the graphics chip does. Four Core ML files, two
-// for the picture half and two for the text half, with the model's own weights in them (ios/make-eyes.py). A reader's
+// The readers on Apple's Neural Engine, which does not heat the phone as the graphics chip does. Eight Core ML files, four
+// for the picture half and four for the text half, with the model's own weights in them (ios/make-eyes.py). A reader's
 // add-ons are handed over with every picture, so that the chip is set up once for all nine.
 //
 // The text half takes a set number of words, and most pictures leave room for more than a hundred. Every number of one and
@@ -14,19 +14,21 @@ final class Eyes {
     static let pieces = [640, 1040]
     private static let words = 320, rank = 64, hidden = 1536, layers = 16, hide = Float16(-30_000)
 
+    /// The picture half, 6 layers a file, and the text half, 4 a file.
     private let files: [URL]
+    private static let eyes = 0 ..< 4, text = 4 ..< 8
     private var loaded: [String: MLModel] = [:]
     private var addOns: [[String: MLFeatureValue]] = []
     private var spare: [[String: MLMultiArray]] = []   // room for what the text half is given, written anew for each look
 
-    init(_ folder: URL) { files = ["eyes-a", "eyes-b", "text-a", "text-b"].map { folder.appendingPathComponent($0 + ".mlmodelc") } }
+    init(_ folder: URL) { files = ["eyes", "text"].flatMap { half in "abcd".map { "\(half)-\($0)" } }.map { folder.appendingPathComponent($0 + ".mlmodelc") } }
 
     /// The set size for a picture of `squares` squares (four pieces each).
     static func size(for squares: Int) -> Int? { pieces.first { $0 >= squares * 4 } }
 
     // MARK: The files
 
-    private func half(_ file: Int, _ size: Int) throws -> MLModel {
+    private func model(_ file: Int, _ size: Int) throws -> MLModel {
         let name = "p\(size)", key = "\(file)\(name)"
         if let m = loaded[key] { return m }
         guard #available(iOS 18, macOS 15, *) else { throw ReaderError.message("the Neural Engine files need iOS 18") }
@@ -40,16 +42,16 @@ final class Eyes {
 
     /// The first time after the app is put on a phone, iOS makes each file ready for its chip, which takes minutes in all; it keeps that, and loading takes no time from then on.
     func ready(_ told: (String) -> Void = { _ in }) throws {
-        for (file, size) in Self.pieces.flatMap({ [(0, $0), (1, $0)] }) + [(2, Self.words), (3, Self.words)] {
+        for (file, size) in Self.pieces.flatMap({ n in Self.eyes.map { ($0, n) } }) + Self.text.map { ($0, Self.words) } {
             let t = Date()
-            _ = try half(file, size)
+            _ = try model(file, size)
             loaded = [:]
             told(String(format: "%@ for %d in %.1f s", files[file].deletingPathExtension().lastPathComponent, size, -t.timeIntervalSinceNow))
         }
     }
 
-    /// Each loaded file holds 0.2 GB of the phone's memory, which is not in the app's own count: the sizes not in use are let go of.
-    func only(_ size: Int) { for n in Self.pieces where n != size { loaded["0p\(n)"] = nil; loaded["1p\(n)"] = nil } }
+    /// Each loaded file holds 0.1 GB of the phone's memory, which is not in the app's own count: the sizes not in use are let go of.
+    func only(_ size: Int) { for n in Self.pieces where n != size { for f in Self.eyes { loaded["\(f)p\(n)"] = nil } } }
 
     func letGo() { loaded = [:]; addOns = [] }
 
@@ -78,32 +80,37 @@ final class Eyes {
 
     /// The reader's changes to the layers, each scaled by its share; two readers averaged are both at once.
     func use(_ parts: [String: [(a: MLXArray, b: MLXArray, share: Float)]]) throws {
-        var now: [[String: MLFeatureValue]] = [[:], [:], [:], [:]]
-        func put(_ layer: String, _ name: String, half: Int, sizes: (Int, Int), heads: Int = 0) throws {
+        var now = files.map { _ in [String: MLFeatureValue]() }
+        func put(_ layer: String, _ name: String, file: Int, sizes: (Int, Int), heads: Int = 0) throws {
             let p = parts[layer] ?? [], r = p.reduce(0) { $0 + $1.a.dim(0) }
             guard r <= Self.rank else { throw ReaderError.message("more than \(Self.rank) add-ons wide") }
             let a = concatenated(p.map { $0.a.asType(.float32) * $0.share } + [MLXArray.zeros([Self.rank - r, sizes.0])], axis: 0)
             var b = concatenated(p.map { $0.b.asType(.float32) } + [MLXArray.zeros([sizes.1, Self.rank - r])], axis: 1)
             if heads > 0 { b = b.reshaped(heads, 64, 2, -1).transposed(0, 2, 1, 3).reshaped(b.shape) }   // each head's even places, then its odd ones, as in the files
-            now[half][name + "_a"] = try Self.given(a, [1, 1, Self.rank, sizes.0])
-            now[half][name + "_b"] = try Self.given(b, [1, 1, sizes.1, Self.rank])
+            now[file][name + "_a"] = try Self.given(a, [1, 1, Self.rank, sizes.0])
+            now[file][name + "_b"] = try Self.given(b, [1, 1, sizes.1, Self.rank])
         }
         for i in 0 ..< 24 {
             for (m, n, sizes) in [("attn.qkv", "qkv", (1024, 3072)), ("attn.proj", "proj", (1024, 1024)), ("mlp.gate_proj", "gate_proj", (1024, 4096)), ("mlp.up_proj", "up_proj", (1024, 4096)), ("mlp.down_proj", "down_proj", (4096, 1024))] {
-                try put("vision_tower.blocks.\(i).\(m)", "l\(i)_\(n)", half: i / 12, sizes: sizes)
+                try put("vision_tower.blocks.\(i).\(m)", "l\(i)_\(n)", file: i / 6, sizes: sizes)
             }
         }
-        for (n, sizes) in [("proj", (1536, 1536)), ("gate_proj", (1536, 4608)), ("up_proj", (1536, 4608)), ("down_proj", (4608, 1536))] { try put("vision_tower.merger.\(n)", "merger_\(n)", half: 1, sizes: sizes) }
+        for (n, sizes) in [("proj", (1536, 1536)), ("gate_proj", (1536, 4608)), ("up_proj", (1536, 4608)), ("down_proj", (4608, 1536))] { try put("vision_tower.merger.\(n)", "merger_\(n)", file: Self.eyes.last!, sizes: sizes) }
         for i in 0 ..< Self.layers {
             for (m, n, sizes, heads) in [("self_attn.q_proj", "q", (1536, 2048), 16), ("self_attn.k_proj", "k", (1536, 1024), 8), ("self_attn.v_proj", "v", (1536, 1024), 0), ("self_attn.o_proj", "o", (2048, 1536), 0), ("mlp.gate_up_proj", "gate", (1536, 9216), 0), ("mlp.down_proj", "down", (4608, 1536), 0)] {
-                try put("language_model.model.layers.\(i).\(m)", "l\(i)_\(n)", half: 2 + i / (Self.layers / 2), sizes: sizes, heads: heads)
+                try put("language_model.model.layers.\(i).\(m)", "l\(i)_\(n)", file: Self.text.first! + i / 4, sizes: sizes, heads: heads)
             }
         }
         addOns = now
     }
 
     private func run(_ file: Int, _ size: Int, _ given: [String: MLFeatureValue]) throws -> MLFeatureValue {
-        try half(file, size).prediction(from: MLDictionaryFeatureProvider(dictionary: addOns[file].merging(given) { $1 })).featureValue(for: "out")!
+        try model(file, size).prediction(from: MLDictionaryFeatureProvider(dictionary: addOns[file].merging(given) { $1 })).featureValue(for: "out")!
+    }
+
+    /// From file to file, each given what the last one made.
+    private func through(_ part: Range<Int>, _ size: Int, _ given: [String: MLFeatureValue]) throws -> MLMultiArray {
+        try part.reduce(into: given) { g, file in g["x"] = try run(file, size, g) }["x"]!.multiArrayValue!
     }
 
     // MARK: Looking
@@ -124,8 +131,7 @@ final class Eyes {
 
     /// The picture as the text half takes it, a word for each square.
     func look(_ p: Picture) throws -> MLMultiArray {
-        let half = try run(0, p.pieces, p.place.merging(["x": p.x]) { $1 })
-        return try run(1, p.pieces, p.place.merging(["x": half]) { $1 }).multiArrayValue!
+        try through(Self.eyes, p.pieces, p.place.merging(["x": p.x]) { $1 })
     }
 
     /// A word for the text half: the question's and the answer's by their own numbers, the picture's from `look`. `place`: where it is in time, down and across.
@@ -177,8 +183,7 @@ final class Eyes {
                 for r in 0 ..< Self.hidden { for i in ask.squares { x[r * st[1] + i * st[3]] = f[r * fs[1] + (i - ask.squares.lowerBound) * fs[3]] } }
             }
         }
-        let given = ask.room.mapValues { MLFeatureValue(multiArray: $0) }, half = try run(2, Self.words, given)
-        return try run(3, Self.words, given.merging(["x": half]) { $1 }).multiArrayValue!
+        return try through(Self.text, Self.words, ask.room.mapValues { MLFeatureValue(multiArray: $0) })
     }
 
     /// From what `read` gave, the word at `i` of `after`; -1 is the last of `words`.
