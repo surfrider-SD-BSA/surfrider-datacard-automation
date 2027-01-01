@@ -69,7 +69,11 @@ enum HandReaders {
     /// installed or updated, so it is begun when the app opens (CleanupApp) and not when somebody waits for a scan.
     static let engine = Task<URL?, Never>.detached(priority: .utility) {
         guard available, let eyes else { return nil }
+        #if READER_TIMING
+        do { try makeEyesReady(eyes) { s in Task { @MainActor in ReaderTiming.note("  \(s), heat \(ProcessInfo.processInfo.thermalState.rawValue), on screen \(UIApplication.shared.applicationState == .active)") } }; return eyes } catch { return nil }
+        #else
         do { try makeEyesReady(eyes); return eyes } catch { return nil }
+        #endif
     }
     #endif
 
@@ -335,7 +339,7 @@ enum ReaderTiming {
     private static let folder = URL.documentsDirectory.appendingPathComponent("timing"), out = folder.appendingPathComponent("out")
     @MainActor private static var log = ""
 
-    @MainActor private static func note(_ s: String) {
+    @MainActor static func note(_ s: String) {
         print("timing:", s); log += s + "\n"
         try? log.write(to: out.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
     }
@@ -345,9 +349,11 @@ enum ReaderTiming {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         UIApplication.shared.isIdleTimerDisabled = true
         let gb = { (n: Int) in String(format: "%.2f GB", Double(n) / 1e9) }
-        note("\(what): memory the app may still take \(gb(os_proc_available_memory())), heat \(ProcessInfo.processInfo.thermalState.rawValue), low power \(ProcessInfo.processInfo.isLowPowerModeEnabled)")
+        note("\(what): memory the app may still take \(gb(os_proc_available_memory())), heat \(ProcessInfo.processInfo.thermalState.rawValue), low power \(ProcessInfo.processInfo.isLowPowerModeEnabled), room on the phone \(gb(Int((try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? 0)))")
         do {
-            if what == "scan" {
+            if what == "awake" {
+                // Only keeps the screen on, between tests: a locked phone cannot be tested.
+            } else if what == "scan" {
                 let pdf = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.pathExtension == "pdf" }!
                 let began = Date()
                 var told = ""
@@ -366,6 +372,7 @@ enum ReaderTiming {
             }
             note("finished")
         } catch { note("FAILED: \(error)") }
+        UIApplication.shared.isIdleTimerDisabled = true   // a scan gives it back when it is done
     }
 
     private static func pictures() async throws {
