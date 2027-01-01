@@ -1,7 +1,8 @@
 //
 //  Credits — what the app is built on, and the licences that ask to be named.
 //
-//  Reached from the version line on the first screen. Every entry here is a
+//  Reached from the version line on the first screen. First whose project it
+//  is: an Eagle Scout service project. Every entry in the list below is a
 //  condition of a licence, so an entry comes out only when what it credits
 //  does: the handwriting readers (GLM-OCR, MIT) and what runs them (MLX, MIT),
 //  and the ones older phones use (Microsoft TrOCR, ONNX Runtime, both MIT).
@@ -62,6 +63,16 @@ struct CreditsScreen: View {
                         .font(Nocturne.Face.body(14))
                         .foregroundStyle(Nocturne.text(60))
                         .padding(.bottom, 18)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        SectionLabel(text: "Eagle Scout project")
+                        Text("This app is an Eagle Scout service project, made for the volunteers who count what they pick up at beach cleanups.")
+                            .font(Nocturne.Face.body(14))
+                            .foregroundStyle(Nocturne.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 22)
 
                     ForEach(credits) { credit in
                         VStack(alignment: .leading, spacing: 6) {
