@@ -48,7 +48,7 @@ final class Eyes {
         }
     }
 
-    /// Each loaded file holds 0.4 GB of the phone's memory, which is not in the app's own count: the sizes not in use are let go of.
+    /// Each loaded file holds 0.2 GB of the phone's memory, which is not in the app's own count: the sizes not in use are let go of.
     func only(_ size: Int) { for n in Self.pieces where n != size { loaded["0p\(n)"] = nil; loaded["1p\(n)"] = nil } }
 
     func letGo() { loaded = [:]; addOns = [] }

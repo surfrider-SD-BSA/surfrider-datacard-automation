@@ -7,7 +7,7 @@
 //  boxes a person looks at, is decided there too (src/lib/reader-rules.ts):
 //  both are held to the test code the readers were scored with.
 //
-//  The files (2.8 GB) are not in git. ios/pack-readers.py puts them in
+//  The files (1.8 GB) are not in git. ios/pack-readers.py puts them in
 //  readers/glm; without them, or on a phone without the memory, the app reads
 //  as it did before.
 //
@@ -73,7 +73,7 @@ enum HandReaders {
     static let engine = Task<URL?, Never>.detached(priority: .utility) {
         guard available, let eyes else { return nil }
         let wasReady = tidy()
-        // It writes up to 3 GB on the way. A phone as full as that is left alone, and the graphics chip does the reading.
+        // It writes gigabytes on the way, and fails where there is no room. A full phone is left alone, and the graphics chip does the reading.
         let room = (try? URL.cachesDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
         guard wasReady || room > roomNeeded else { noEngine = "\(room / 1_000_000) MB free is too little to get it ready"; return nil }
         do {
@@ -95,7 +95,7 @@ enum HandReaders {
     nonisolated(unsafe) private(set) static var noEngine: String?
     private static let roomNeeded: Int64 = 5_000_000_000, readyKey = "readersReadyFor"
 
-    /// What iOS makes of the files is kept among the app's caches, 3 GB. It does not clear away what an app closed in the
+    /// What iOS makes of the files is kept among the app's caches, over a gigabyte. It does not clear away what an app closed in the
     /// middle of it leaves there, as much again each time, nor what was made for the app before an update. Called before
     /// any of it is in use. Says whether this very app has made its files ready before.
     private static func tidy() -> Bool {

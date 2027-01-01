@@ -54,20 +54,27 @@ whole scan as a JavaScript string literal, parsed by JavaScriptCore, on a phone.
 
 ## The handwriting readers
 
-The one part of the reading that is not JavaScript: a model of 2.2 GB (GLM-OCR)
-with nine small add-ons trained on the chapter's cards, run with Apple's MLX by
-`CardReader/`. Swift only runs them (`Tally/HandReaders.swift`). The pictures they
+The one part of the reading that is not JavaScript: a model (GLM-OCR) with nine
+small add-ons trained on the chapter's cards, 1.8 GB in all, run by `CardReader/`. Swift only runs them (`Tally/HandReaders.swift`). The pictures they
 look at come from `src/lib/reader-pictures.ts` and what their answers come to, and
 who looks at which box, from `src/lib/reader-rules.ts`; both give the same bytes
 and the same answers as the Python the readers were scored with. The engine's
 methods for it are `handStart`, `handPictures`, `handReads`, `handUnsettled` and
 `handFinish`.
 
-They need iOS 17, the "increased memory limit" entitlement, about 3.3 GB of memory
-free, and their files (`SurfriderDataCards/readers/README.md`). Without the files or
-the memory the app reads with the older readers. They stop while the app is not on
-the screen, because iOS closes an app that uses the graphics chip in the background.
-MLX does not run in the simulator: `HAND=1 scripts/app-check/ios.sh` has the Mac read.
+They run on the Neural Engine, which is faster than the graphics chip and does not
+heat the phone (`CardReader/Sources/CardReader/Eyes.swift`, files from `make-eyes.py`).
+The first time after the app is installed or updated iOS makes those files ready for
+its chip. That takes about four minutes, is begun when the app opens, and needs room:
+with less than 5 GB free it is not tried. Then, on iOS 17, or should it fail, the
+graphics chip does the reading (Apple's MLX), and the answers are as good. It also
+reads the few large pictures the Neural Engine does not take.
+
+They need the "increased memory limit" entitlement, about 3.3 GB of memory free, and
+their files (`SurfriderDataCards/readers/README.md`). Without the files or the memory
+the app reads with the older readers. They stop while the app is not on the screen,
+because iOS closes an app that uses the graphics chip in the background. None of it
+runs in the simulator: `HAND=1 scripts/app-check/ios.sh` has the Mac read.
 
 ## What the shell still adds
 
