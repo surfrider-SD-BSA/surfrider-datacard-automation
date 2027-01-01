@@ -61,10 +61,12 @@ import {
 import * as pictures from "./lib/reader-pictures";
 import {
   answer,
-  empty,
+  askSecond,
+  checksFor,
   readCleanup,
   readNumber,
   settled,
+  agreed,
   linesDown,
   slashes,
   type BoxAnswer,
@@ -723,7 +725,7 @@ function handStart() {
     for (const cell of card.cells) {
       if (!cell.rowCut) throw new Error("the scan was read without its rows");
       state.handBoxes.set(`${card.cardNumber}:${cell.row}`, {
-        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: "", rowCopy: "", writeIn: false, unfound: !!cell.unfound, faint: !cell.hasValue,
+        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: null, rowCopy: "", writeIn: false, unfound: !!cell.unfound, faint: !cell.hasValue,
       });
     }
   }
@@ -757,14 +759,26 @@ function handReads(params: { reader: Reader | "tallycount" | "copy" | "copyrow";
   return { ok: true };
 }
 
+/** After the first reader: the boxes the second one looks at. */
+function handSecond() {
+  return { boxes: [...state.handBoxes.values()].filter(askSecond).map((b) => [Number(b.card), b.row]) };
+}
+
 /**
- * After the first two readers: the boxes they do not settle, which the other
- * eight read (not the `faint` ones, those are the first two's alone), and those the tallies are counted and the writing copied of, which
- * is every box that is not `empty`.
+ * After the first two readers: the boxes they do not settle, which a third reads
+ * (not the `faint` ones, those are the first two's alone), and the boxes for each
+ * check (`checksFor`).
  */
 function handUnsettled() {
   const all = [...state.handBoxes.values()], at = (b: ReadBox) => [Number(b.card), b.row];
-  return { boxes: all.filter((b) => !settled(b) && !b.faint).map(at), check: all.filter((b) => !empty(b)).map(at) };
+  const need = all.map((b) => checksFor(b, WRITE_IN_ROWS.has(b.row)));
+  const check = Object.fromEntries((["tally", "copy", "rowCopy"] as const).map((k) => [k, all.filter((_, i) => need[i]![k]).map(at)]));
+  return { boxes: all.filter((b) => !settled(b) && !b.faint).map(at), ...check };
+}
+
+/** After the third: the boxes it does not agree on, which the other six read. */
+function handOpen() {
+  return { boxes: [...state.handBoxes.values()].filter((b) => !settled(b) && !b.faint && !agreed(b)).map((b) => [Number(b.card), b.row]) };
 }
 
 /**
@@ -970,9 +984,11 @@ const METHODS: Record<string, (params: any) => unknown | Promise<unknown>> = {
   writeInTexts,
   secondOpinions,
   handStart,
+  handSecond,
   handPictures,
   handReads,
   handUnsettled,
+  handOpen,
   handFinish,
   export: exportWorkbook,
   reset,

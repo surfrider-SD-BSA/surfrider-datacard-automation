@@ -10,19 +10,19 @@
  * - A person sees sums, notes and tallies, and the few numbers the readers
  *   strongly disagree on. Everything else is the readers' job.
  */
-export type Reader = "more" | "count" | "full" | "hard" | "crowd" | "bigrow" | "soup" | "clean2" | "marks" | "soup4";
+export type Reader = "more" | "count" | "full" | "hard" | "crowd" | "bigrow" | "soup" | "clean2" | "marks";
 /** A number and how sure the reader is of it, 0 to 1. */
 export type Reading = readonly [value: number, sure: number];
 
 export interface ReadBox {
   card: string;
   row: number;
-  /** `clean2` and `count` always; the other eight only when `settled` says no. */
+  /** `clean2` always, `count` unless `askSecond` says no, `full` only when `settled` says no, and the other six only when `agreed` says no too. */
   reads: Partial<Record<Reader, Reading>>;
-  /** Read with the written number covered. Needed in every box. */
+  /** Read with the written number covered. Null where that changes nothing (`checksFor`). */
   tally: Reading | null;
-  /** What the untuned reader copies from the box, and from the whole row. */
-  copy: string;
+  /** What the untuned reader copies from the box, and from the whole row. Null: not copied, nobody doubts the number (`checksFor`). */
+  copy: string | null;
   rowCopy: string;
   /** A row where the volunteer writes the thing's name. */
   writeIn: boolean;
@@ -50,14 +50,15 @@ export interface BoxAnswer { value: number; why: Why | null; sure: number }
 
 const VOTE: readonly Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2"];
 const FIRST: readonly Reader[] = ["clean2", "count"];
-const DOUBT: readonly Reader[] = ["marks", "full", "hard", "bigrow", "soup", "crowd", "soup4"];
+/** `soup` twice: for the average of three readers that stood here, which said the same and cost a reading. */
+const DOUBT: readonly Reader[] = ["marks", "full", "hard", "bigrow", "soup", "crowd", "soup"];
 const TALLY: readonly Reader[] = ["more", "count", "marks", "full", "hard", "bigrow", "soup"];
 const SURE = 0.995;
 /** Most boxes a person is asked to look at per cleanup; notes and strong disagreements come on top. */
 export const MOST_SHOWN = 40;
 
 const get = (b: ReadBox, r: Reader): Reading => {
-  const v = b.reads[r];
+  const v = b.reads[r] ?? (r !== "clean2" && r !== "count" && r !== "full" && agreed(b) ? [b.reads.clean2![0], lowest(b)] as const : undefined);
   if (!v) throw new Error(`card ${b.card} row ${b.row}: reader ${r} has not read this box`);
   return v;
 };
@@ -67,11 +68,41 @@ export function readNumber(text: string): number {
   return /[¹²³⁰⁴-⁹₀-₉①-⑨]/.test(text) ? 0 : Number(text.replace(/[^0-9]/g, "").slice(0, 4));
 }
 
+/**
+ * Whether the second reader looks at a box. Not at a row of the light-pencil
+ * search that the first one is this sure is empty, four in five of them: over
+ * 13 cleanups the same rows with a number are missed without it, and 51
+ * mistakes get past a person instead of 53 (31 December 2026).
+ */
+export function askSecond(b: ReadBox): boolean {
+  const a = get(b, "clean2");
+  return !(b.unfound && a[0] === 0 && a[1] >= EMPTY_ALONE);
+}
+const EMPTY_ALONE = 0.998;
+
 /** The first two readers agree and are both very sure: no other reader is needed. */
 export function settled(b: ReadBox): boolean {
+  if (!askSecond(b)) return false;
   const a = get(b, "clean2"), c = get(b, "count");
   return a[0] === c[0] && Math.min(a[1], c[1]) >= SURE;
 }
+
+const THREE: readonly Reader[] = ["clean2", "count", "full"];
+const lowest = (b: ReadBox) => Math.min(...THREE.map((r) => b.reads[r]![1]));
+
+/**
+ * Not settled by the first two, but the third says the same number and all three
+ * are quite sure: the other six are not asked, and are taken to say the same, as
+ * sure as the least sure of the three. That is 6 in 10 of the boxes that are not
+ * settled. The same numbers come out on the 4,125 test boxes and on 13 whole
+ * cleanups, and no more mistakes get past a person; from 0.9 two more did
+ * (31 December 2026).
+ */
+export function agreed(b: ReadBox): boolean {
+  const v = b.reads.clean2?.[0];
+  return THREE.every((r) => b.reads[r]?.[0] === v) && lowest(b) >= AGREED;
+}
+const AGREED = 0.98;
 
 /**
  * Nothing written, and nobody need look again: neither the other readers nor a
@@ -79,10 +110,33 @@ export function settled(b: ReadBox): boolean {
  * all empty ones; a box with plain ink in it has to be `settled`.
  */
 export function empty(b: ReadBox): boolean {
+  if (!askSecond(b)) return true;
   const a = get(b, "clean2"), c = get(b, "count");
   return !!b.unfound && a[0] === 0 && c[0] === 0 && Math.min(a[1], c[1]) >= EMPTY_SURE;
 }
 export const EMPTY_SURE = 0.98;
+
+/**
+ * What is still worth reading after the first two readers. Each thing left out
+ * was left out on the 4,125 test boxes and on 13 whole cleanups, and the same
+ * numbers come out and no more mistakes get past a person (31 December 2026).
+ *
+ * - Very sure of a number: nothing is copied. Its tallies are counted under 10;
+ *   the count is not compared with a larger number beyond 15 (`mustSee`), and
+ *   from 10 on it found nothing.
+ * - Very sure there is nothing: no check can change that.
+ * - Light pencil or tallies only (`faint`) and both say the same: not copied.
+ * - The whole row is copied to find the sum beside a number ("50+" read as 50),
+ *   so not where both say the same number under 10, nor for light pencil. A
+ *   write-in row always is, for its words.
+ *
+ * Where three agree (`agreed`) the copies stay: one of them found a 115 read as 50.
+ */
+export function checksFor(b: ReadBox, writeInRow: boolean): { tally: boolean; copy: boolean; rowCopy: boolean } {
+  if (empty(b)) return { tally: false, copy: false, rowCopy: false };
+  const sure = settled(b), a = get(b, "clean2"), c = get(b, "count"), same = a[0] === c[0] && Math.min(a[1], c[1]) >= 0.95;
+  return { tally: !sure || (a[0] > 0 && a[0] < 10), copy: !sure && !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
+}
 
 function surest(b: ReadBox, who: readonly Reader[]): number {
   const weight = new Map<number, number>();
@@ -157,9 +211,9 @@ function onlyStrokes(t: string, ours: number): boolean {
 
 /** Signs that a person must look, however sure the readers are. */
 function mustSee(b: ReadBox, ours: number): Why | null {
-  const t = cleanCopy(b.copy), [c, sure] = b.tally ?? [0, 0], s = String(ours);
+  const [c, sure] = b.tally ?? [0, 0], s = String(ours), t = b.copy === null ? s : cleanCopy(b.copy);
   if (isNote(t) || isSum(cleanCopy(b.rowCopy))) return "sum or note";
-  if (!b.writeIn && hasWord(b.copy)) return "word";
+  if (!b.writeIn && hasWord(b.copy ?? "")) return "word";
   if (ours > 0 && allDigits(t) && t.length === s.length + 1 && t.endsWith(s) && t[0] !== "1") return "a digit in front"; // "~10" copied 210
   if (ours === 1 && c >= 5 && c !== 6 && sure >= 0.9) return "one with tallies";
   if (c >= 5 && c <= 15 && ours > 0 && c !== ours && c !== ours + 5 && sure >= 0.99) return "tallies do not fit";
@@ -170,7 +224,7 @@ function mustSee(b: ReadBox, ours: number): Why | null {
 
 /** Tallies in the box, or writing that is not a number. */
 function looksLikeTallies(b: ReadBox, ours: number): boolean {
-  const t = cleanCopy(b.copy), [c, sure] = b.tally ?? [0, 0], digits = digitsOf(t);
+  const t = cleanCopy(b.copy ?? ""), [c, sure] = b.tally ?? [0, 0], digits = digitsOf(t);
   const written = b.writeIn ? cleanCopy(b.rowCopy).replace(/^[\s\S]*?write[- ]?in\)?\s*:?/i, "") : "";
   return onlyStrokes(t, ours) || !digits || /[A-Za-z]{2,}/.test(written)
     || (ours === 0 && c >= 2 && sure >= 0.9) || (ours > 0 && c > 0 && c !== ours && sure >= 0.99)
@@ -181,7 +235,7 @@ function looksLikeTallies(b: ReadBox, ours: number): boolean {
 
 /** Specks, dashes, a lone stroke, a longer copy than our number. */
 function looksLikeAMark(b: ReadBox, ours: number): boolean {
-  const t = cleanCopy(b.copy), digits = digitsOf(t);
+  const t = cleanCopy(b.copy ?? ""), digits = digitsOf(t);
   return /^\d{1,2}\s*\.\s*$/.test(t) || digits.length >= String(ours).length + 2 || ((ours === 11 || ours === 111) && /^1+$/.test(digits))
     || (ours === 0 && /[1-9]/.test(t)) || (ours === 1 && /^[1Il|/\\'.\-]$/.test(t));
 }
@@ -218,7 +272,7 @@ const WORTH_A_LOOK = 0.02;
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
-  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
+  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, !askSecond(b) ? ["clean2"] : settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
   let always = 0;
   boxes.forEach((b, i) => {
     if (values[i] === 0 && b.things) { // "paint roller" and no number: the sheets count one of each thing

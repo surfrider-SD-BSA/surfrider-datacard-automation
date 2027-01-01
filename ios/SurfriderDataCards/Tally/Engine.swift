@@ -136,6 +136,8 @@ struct ScanResult: Decodable {
     /// What volunteers wrote beside "Other (write-in)", keyed "card:row", as
     /// the phone read it (`readWriteIns`). Not from the engine's process call.
     var writeIns: [String: String]?
+    /// The handwriting readers could not run or failed, so the older, weaker readers read this scan. Nobody is left to guess: ReadingScreen says so.
+    var olderReaders: Bool?
 }
 
 /// [card, row, text] for each write-in row something was read in (`writeInTexts` in src/engine.ts).
@@ -330,6 +332,7 @@ final class Engine: NSObject, ObservableObject {
         if hand, let cards = try? await handReading() {
             result.cards = cards
         } else {
+            result.olderReaders = true
             await secondOpinion(on: &result)
         }
         return result

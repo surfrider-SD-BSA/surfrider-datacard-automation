@@ -55,6 +55,9 @@ struct RootView: View {
             // local storage, and it means the reading starts the moment a scan
             // arrives rather than a second later.
             await model.engine.open()
+            #if READER_TIMING && !targetEnvironment(simulator)
+            await ReaderTiming.run(model.engine)
+            #endif
         }
         .onOpenURL { url in
             if url.isFileURL {

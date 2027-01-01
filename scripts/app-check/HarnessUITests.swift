@@ -68,6 +68,11 @@ final class HarnessUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Finish"].exists, "Finish was offered with boxes left to check")
         let count = left.label.split(separator: " ").compactMap { Int($0) }.first ?? 0
         left.tap()
+        // The list is still there while the checking screen slides in, longer on a busy Mac: "on the cards" means nothing until it has gone.
+        let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Next' OR label BEGINSWITH 'Done'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 30), "the checking screen did not open: \(texts(app))")
+        let gone = Date()
+        while leftButton(app).exists, Date().timeIntervalSince(gone) < 10 { usleep(300_000) }
         var tapped = 0
         while !onCards(app, timeout: 0.1), tapped <= count {
             let next = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Next' OR label BEGINSWITH 'Done'")).firstMatch
@@ -174,6 +179,7 @@ final class HarnessUITests: XCTestCase {
         }
         XCTAssertTrue(start.exists || cardsOnly.exists, "reading did not finish in 90 minutes: \(texts(app))")
         note("read in \(Int(Date().timeIntervalSince(began)))s")
+        note("best reader: \(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The best handwriting reader could not'")).count == 0 ? "used" : "NOT USED, and the screen says so")")
         shot("reading-done")
         if cardsOnly.exists {
             note("NOTHING TO CHECK: \(texts(app))")
