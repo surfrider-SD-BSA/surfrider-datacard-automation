@@ -28,11 +28,8 @@ enum HandReaders {
         var most = 8
     }
 
-    /// Both read every box. Where they agree and are both very sure, no other reader is needed.
-    static let first = [
-        Pass(reader: "clean2", picture: "row", addOns: ["clean": 0.5, "crowdf": 0.5]),
-        Pass(reader: "count", picture: "tallies", addOns: ["count": 1]),
-    ]
+    /// The first reads every box, the second every one but the surely empty. Where they agree and are both very sure, no other reader is needed.
+    static let first = Pass(reader: "clean2", picture: "row", addOns: ["clean": 0.5, "crowdf": 0.5]), second = Pass(reader: "count", picture: "tallies", addOns: ["count": 1])
     /// These read the other boxes, about one in six.
     static let rest = [
         Pass(reader: "more", picture: "tallies", addOns: ["more": 1]),
@@ -41,7 +38,6 @@ enum HandReaders {
         Pass(reader: "hard", picture: "row", addOns: ["hard": 1]),
         Pass(reader: "crowd", picture: "row", addOns: ["crowd": 1]),
         Pass(reader: "soup", picture: "row", addOns: ["full": 0.5, "hard": 0.5]),
-        Pass(reader: "soup4", picture: "row", addOns: ["full": 1 / 3, "hard": 1 / 3, "crowd": 1 / 3]),
         Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1]),
     ]
     /// The tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
@@ -206,7 +202,7 @@ extension Engine {
         await OnScreen.shared.wait()
         let reader = try await Task.detached(priority: .userInitiated) { try HandReader() }.value
         // Work done and to do, in readings. How many boxes need the other readers and the checks is not known at first: usually one in ten, and as much again as one reader on every box.
-        var done = 0, others = all.boxes.count / 10, checks = all.boxes.count
+        var done = 0, second = all.boxes.count, others = all.boxes.count / 10, checks = all.boxes.count
         func run(_ passes: [HandReaders.Pass], over boxes: [[Int]]) async throws {
             guard !boxes.isEmpty else { return }
             for pass in passes {
@@ -224,11 +220,14 @@ extension Engine {
                     let reads: [[Any]] = zip(part, answers).map { [$0[0], $0[1], $1.text, $1.sure] }
                     let _: EngineAck = try await call("handReads", params: ["reader": pass.reader, "reads": reads] as [String: Any])
                     done += part.count
-                    readersProgress(done, of: all.boxes.count * HandReaders.first.count + others * HandReaders.rest.count + checks, stage: "hand")
+                    readersProgress(done, of: all.boxes.count + second + others * HandReaders.rest.count + checks, stage: "hand")
                 }
             }
         }
-        try await run(HandReaders.first, over: all.boxes)
+        try await run([HandReaders.first], over: all.boxes)
+        let asked: HandBoxes = try await call("handSecond", params: [String: String]())
+        second = asked.boxes.count
+        try await run([HandReaders.second], over: asked.boxes)
         let unsettled: HandUnsettled = try await call("handUnsettled", params: [String: String]())
         others = unsettled.boxes.count
         checks = unsettled.tally.count + unsettled.copy.count + unsettled.rowCopy.count
@@ -295,7 +294,7 @@ enum ReaderTiming {
         let reader = try CardReader(model: glm, fixed: glm.appendingPathComponent("fixed.json"))
         await note(String(format: "loaded in %.1f s", -t.timeIntervalSinceNow))
         let n = Int(ProcessInfo.processInfo.environment["PICTURES"] ?? "") ?? 24
-        for pass in HandReaders.first + HandReaders.rest.suffix(1) + [HandReaders.tallies, HandReaders.copy, HandReaders.copyRow] {
+        for pass in [HandReaders.first, HandReaders.second] + HandReaders.rest.suffix(1) + [HandReaders.tallies, HandReaders.copy, HandReaders.copyRow] {
             let file = folder.appendingPathComponent("new-\(pass.picture)")
             guard let data = try? Data(contentsOf: file.appendingPathExtension("json")) else { continue }
             let set = try JSONDecoder().decode(PictureSet.self, from: data), gray = try Data(contentsOf: file.appendingPathExtension("gray"), options: .mappedIfSafe), size = set.width * set.height

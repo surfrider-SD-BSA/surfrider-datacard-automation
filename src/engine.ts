@@ -61,6 +61,7 @@ import {
 import * as pictures from "./lib/reader-pictures";
 import {
   answer,
+  askSecond,
   checksFor,
   readCleanup,
   readNumber,
@@ -754,9 +755,14 @@ function handReads(params: { reader: Reader | "tallycount" | "copy" | "copyrow";
   return { ok: true };
 }
 
+/** After the first reader: the boxes the second one looks at. */
+function handSecond() {
+  return { boxes: [...state.handBoxes.values()].filter(askSecond).map((b) => [Number(b.card), b.row]) };
+}
+
 /**
  * After the first two readers: the boxes they do not settle, which the other
- * eight read (not the `faint` ones, those are the first two's alone), and the
+ * seven read (not the `faint` ones, those are the first two's alone), and the
  * boxes for each check (`checksFor`).
  */
 function handUnsettled() {
@@ -963,6 +969,7 @@ const METHODS: Record<string, (params: any) => unknown | Promise<unknown>> = {
   writeInTexts,
   secondOpinions,
   handStart,
+  handSecond,
   handPictures,
   handReads,
   handUnsettled,

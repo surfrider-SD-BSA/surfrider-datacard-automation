@@ -10,14 +10,14 @@
  * - A person sees sums, notes and tallies, and the few numbers the readers
  *   strongly disagree on. Everything else is the readers' job.
  */
-export type Reader = "more" | "count" | "full" | "hard" | "crowd" | "bigrow" | "soup" | "clean2" | "marks" | "soup4";
+export type Reader = "more" | "count" | "full" | "hard" | "crowd" | "bigrow" | "soup" | "clean2" | "marks";
 /** A number and how sure the reader is of it, 0 to 1. */
 export type Reading = readonly [value: number, sure: number];
 
 export interface ReadBox {
   card: string;
   row: number;
-  /** `clean2` and `count` always; the other eight only when `settled` says no. */
+  /** `clean2` always, `count` unless `askSecond` says no, the other seven only when `settled` says no. */
   reads: Partial<Record<Reader, Reading>>;
   /** Read with the written number covered. Null where that changes nothing (`checksFor`). */
   tally: Reading | null;
@@ -47,7 +47,8 @@ export interface BoxAnswer { value: number; why: Why | null; sure: number }
 
 const VOTE: readonly Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2"];
 const FIRST: readonly Reader[] = ["clean2", "count"];
-const DOUBT: readonly Reader[] = ["marks", "full", "hard", "bigrow", "soup", "crowd", "soup4"];
+/** `soup` twice: for the average of three readers that stood here, which said the same and cost a reading. */
+const DOUBT: readonly Reader[] = ["marks", "full", "hard", "bigrow", "soup", "crowd", "soup"];
 const TALLY: readonly Reader[] = ["more", "count", "marks", "full", "hard", "bigrow", "soup"];
 const SURE = 0.995;
 /** Most boxes a person is asked to look at per cleanup; notes and strong disagreements come on top. */
@@ -64,8 +65,21 @@ export function readNumber(text: string): number {
   return /[¹²³⁰⁴-⁹₀-₉①-⑨]/.test(text) ? 0 : Number(text.replace(/[^0-9]/g, "").slice(0, 4));
 }
 
+/**
+ * Whether the second reader looks at a box. Not at a row of the light-pencil
+ * search that the first one is this sure is empty, four in five of them: over
+ * 13 cleanups the same rows with a number are missed without it, and 51
+ * mistakes get past a person instead of 53 (31 December 2026).
+ */
+export function askSecond(b: ReadBox): boolean {
+  const a = get(b, "clean2");
+  return !(b.unfound && a[0] === 0 && a[1] >= EMPTY_ALONE);
+}
+const EMPTY_ALONE = 0.998;
+
 /** The first two readers agree and are both very sure: no other reader is needed. */
 export function settled(b: ReadBox): boolean {
+  if (!askSecond(b)) return false;
   const a = get(b, "clean2"), c = get(b, "count");
   return a[0] === c[0] && Math.min(a[1], c[1]) >= SURE;
 }
@@ -76,6 +90,7 @@ export function settled(b: ReadBox): boolean {
  * all empty ones; a box with plain ink in it has to be `settled`.
  */
 export function empty(b: ReadBox): boolean {
+  if (!askSecond(b)) return true;
   const a = get(b, "clean2"), c = get(b, "count");
   return !!b.unfound && a[0] === 0 && c[0] === 0 && Math.min(a[1], c[1]) >= EMPTY_SURE;
 }
@@ -86,13 +101,14 @@ export const EMPTY_SURE = 0.98;
  * sure of a number, its tallies are counted and nothing is copied: on the 4,125
  * test boxes the same numbers come out and the same single mistake gets past a
  * person; 19 right numbers are no longer shown to one. Where both are very sure
- * there is nothing, no check can change that. A write-in row is always copied,
- * for its words.
+ * there is nothing, no check can change that. The whole row is copied to find
+ * the sum beside a number ("50+" read as 50), so not where both say the same
+ * number under 10. A write-in row is always copied, for its words.
  */
 export function checksFor(b: ReadBox, writeInRow: boolean): { tally: boolean; copy: boolean; rowCopy: boolean } {
   if (empty(b)) return { tally: false, copy: false, rowCopy: false };
-  const sure = settled(b);
-  return { tally: !sure || get(b, "clean2")[0] > 0, copy: !sure, rowCopy: !sure || writeInRow };
+  const sure = settled(b), a = get(b, "clean2"), c = get(b, "count"), small = a[0] === c[0] && a[0] < 10 && Math.min(a[1], c[1]) >= 0.95;
+  return { tally: !sure || a[0] > 0, copy: !sure, rowCopy: !(sure || small) || writeInRow };
 }
 
 function surest(b: ReadBox, who: readonly Reader[]): number {
@@ -221,7 +237,7 @@ const FAINT_DOUBT = 0.45;
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
-  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
+  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, !askSecond(b) ? ["clean2"] : settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
   let always = 0;
   boxes.forEach((b, i) => {
     if (values[i] === 0 && b.things) { // "paint roller" and no number: the sheets count one of each thing

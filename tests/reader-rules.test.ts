@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { answer, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+import { answer, askSecond, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
 
-const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks", "soup4"];
+const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks"];
 let row = 0;
 /** Every reader says `value`, `sure` of it, except those in `other`. Rows are two apart, so no box is another's neighbour. */
 function box(value: number, sure: number, other: Partial<Record<Reader, Reading>> = {}, rest: Partial<ReadBox> = {}): ReadBox {
@@ -27,6 +27,16 @@ describe("from the readers to a number", () => {
     expect([b(EMPTY_SURE - 0.001), b(EMPTY_SURE, false), b(EMPTY_SURE, true, 1)].map(empty)).toEqual([false, false, false]);
   });
 
+  it("does not ask the second reader about a light-pencil row the first is very sure is empty", () => {
+    const b = (clean2: Reading, unfound = true): ReadBox => ({ card: "1", row: 1, reads: { clean2 }, tally: null, copy: null, rowCopy: "", writeIn: false, unfound, faint: true });
+    expect([b([0, 0.998]), b([0, 0.997]), b([0, 0.999], false), b([3, 0.999])].map(askSecond)).toEqual([false, true, true, true]);
+    expect(empty(b([0, 0.998]))).toBe(true);
+    expect(settled(b([0, 0.998]))).toBe(false);
+    expect(checksFor(b([0, 0.998]), true)).toEqual({ tally: false, copy: false, rowCopy: false });
+    expect(readCleanup([b([0, 0.998])])).toEqual([{ value: 0, why: null, sure: 0.998 }]);
+    expect(readCleanup([{ ...b([0, 0.998]), things: 2 }])[0]).toEqual({ value: 2, why: "word", sure: 0 });
+  });
+
   it("checks a box only as far as a check could change something", () => {
     const b = (clean2: Reading, count: Reading, unfound = false): ReadBox => ({ card: "1", row: 1, reads: { clean2, count }, tally: null, copy: null, rowCopy: "", writeIn: false, unfound });
     expect(checksFor(b([14, 0.999], [14, 0.999]), false)).toEqual({ tally: true, copy: false, rowCopy: false });
@@ -34,6 +44,8 @@ describe("from the readers to a number", () => {
     expect(checksFor(b([0, 0.999], [0, 0.999]), false)).toEqual({ tally: false, copy: false, rowCopy: false });
     expect(checksFor(b([14, 0.9], [14, 0.999]), false)).toEqual({ tally: true, copy: true, rowCopy: true });
     expect(checksFor(b([0, 0.985], [0, 0.985], true), true)).toEqual({ tally: false, copy: false, rowCopy: false });
+    expect(checksFor(b([4, 0.96], [4, 0.999]), false)).toEqual({ tally: true, copy: true, rowCopy: false });
+    expect(checksFor(b([50, 0.96], [50, 0.999]), false).rowCopy).toBe(true);
     // Not copied is not the same as copied and nothing found: nobody is asked about a sure 120.
     expect(why(b([120, 0.999], [120, 0.999]))).toBe(null);
     expect(why({ ...b([120, 0.999], [120, 0.999]), copy: "" })).toBe("100 not in the copy");
