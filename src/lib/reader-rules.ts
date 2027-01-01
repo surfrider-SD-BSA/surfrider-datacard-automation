@@ -167,6 +167,9 @@ export const EMPTY_SURE = 0.98;
  * - Very sure of a number: nothing is copied. Its tallies are counted under 10;
  *   the count is not compared with a larger number beyond 15 (`mustSee`), and
  *   from 10 on it found nothing.
+ * - As good as certain (`certain`): nothing at all. Without those counts the same
+ *   numbers come out, 45 mistakes get past a person instead of 46 on the 13
+ *   cleanups, and fewer right boxes are shown (1 January 2027).
  * - Very sure there is nothing: no check can change that.
  * - Light pencil or tallies only (`faint`) and both say the same: not copied.
  * - The whole row is copied to find the sum beside a number ("50+" read as 50),
@@ -178,7 +181,7 @@ export const EMPTY_SURE = 0.98;
 export function checksFor(b: ReadBox, writeInRow: boolean): { tally: boolean; copy: boolean; rowCopy: boolean } {
   if (empty(b)) return { tally: false, copy: false, rowCopy: false };
   const sure = settled(b), a = get(b, "clean2"), c = get(b, "count"), same = a[0] === c[0] && Math.min(a[1], c[1]) >= 0.95;
-  return { tally: !sure || (a[0] > 0 && a[0] < 10), copy: !sure && !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
+  return { tally: !certain(b) && (!sure || (a[0] > 0 && a[0] < 10)), copy: !sure && !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
 }
 
 const BUT_LAST = VOTE.filter((r) => r !== "bigrow");

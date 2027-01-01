@@ -41,6 +41,7 @@ describe("from the readers to a number", () => {
     const b = (clean2: Reading, count?: Reading): ReadBox => ({ card: "1", row: 1, reads: { clean2, ...(count && { count }) }, tally: [0, 0.9], copy: "14", rowCopy: "", writeIn: false });
     expect([b([14, 0.9999]), b([14, 0.9998]), b([0, 0.9999])].map(askSecond)).toEqual([false, true, true]);
     expect(settled(b([14, 0.9999]))).toBe(true);
+    expect([b([4, 0.9999]), b([4, 0.9998], [4, 0.9999])].map((x) => checksFor(x, false).tally)).toEqual([false, true]);
     expect(readCleanup([b([14, 0.9999])])).toEqual(readCleanup([b([14, 0.9999], [14, 0.9999])]));
     expect(() => answer(b([14, 0.9998]))).toThrow(/has not read/);
   });
