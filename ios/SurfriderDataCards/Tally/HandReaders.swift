@@ -43,10 +43,11 @@ enum HandReaders {
         Pass(reader: "soup", picture: "row", addOns: ["full": 0.5, "hard": 0.5], look: .whole),
         Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .whole),
     ]
+    /// Paper is never left out of the copies: "Foam balls 10+" lost its "+" without it.
     /// The tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
     /// Which boxes each is for: `checksFor` in src/lib/reader-rules.ts.
     static let tallies = Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1], look: .noFiller)
-    static let copy = Pass(reader: "copy", picture: "copy", addOns: [:], most: 24, look: .noPaper), copyRow = Pass(reader: "copyrow", picture: "copyrow", addOns: [:], most: 48, look: .noPaper)
+    static let copy = Pass(reader: "copy", picture: "copy", addOns: [:], most: 24, look: .noFiller), copyRow = Pass(reader: "copyrow", picture: "copyrow", addOns: [:], most: 48, look: .whole)
 
     /// Pictures read at a time.
     static let together = 8
@@ -290,7 +291,7 @@ enum ReaderTiming {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         UIApplication.shared.isIdleTimerDisabled = true
         let gb = { (n: Int) in String(format: "%.2f GB", Double(n) / 1e9) }
-        note("\(what): memory the app may still take \(gb(os_proc_available_memory())), heat \(ProcessInfo.processInfo.thermalState.rawValue)")
+        note("\(what): memory the app may still take \(gb(os_proc_available_memory())), heat \(ProcessInfo.processInfo.thermalState.rawValue), low power \(ProcessInfo.processInfo.isLowPowerModeEnabled)")
         do {
             if what == "scan" {
                 let pdf = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.pathExtension == "pdf" }!
