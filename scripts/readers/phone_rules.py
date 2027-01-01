@@ -15,7 +15,7 @@ DOUBT = ("marks", "full", "hard", "bigrow", "soup", "crowd", "soup4")
 TALLY = ("more", "count", "marks", "full", "hard", "bigrow", "soup")
 SURE, CAP = 0.995, 40
 FAINT_SHOW, FAINT_LINE = 0.45, 0.01
-WORTH_A_LOOK = 0.02  # a row with tallies or an odd mark that the readers are surer of than this is not shown
+WORTH_A_LOOK = 0.02  # tallies and odd marks the readers are surer of are not shown
 
 
 def number(s):
