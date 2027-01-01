@@ -95,8 +95,8 @@ public final class CardReader {
     public static func isLarge(width: Int, height: Int) -> Bool { Eyes.size(for: width * height / 784, of: width * height / 784) == nil }
 
     /// Whether the Neural Engine can be shown everything that is written in a picture (`Look.ink`), however large it is.
-    public static func inkFits(_ gray: [UInt8], width: Int, height: Int) -> Bool {
-        let n = squares(gray, width: width, height: height, over: Look.ink.most).count, whole = width * height / 784
+    public static func inkFits(_ gray: [UInt8], width: Int, height: Int, look: Look = .ink) -> Bool {
+        let n = squares(gray, width: width, height: height, over: look.most).count, whole = width * height / 784
         return n < whole && Eyes.size(for: n, of: whole) != nil
     }
 
@@ -217,8 +217,14 @@ public final class CardReader {
         /// in `noPaper`. Of 398 such pictures the answers were as good as from the whole one where the ink fits
         /// (`inkFits`, 217 of them), and worse where some of it had to be left out.
         case ink
+        /// The same without the faint paper, for those that only fit so. Only where the reader is then `sureEnough`: of 94 such
+        /// pictures 43 were, and each of those was read as the graphics chip reads it; of the others 11 were not.
+        case faintInk
 
-        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .noPaper: CardReader.blank; case .unsureAgain: CardReader.faint; case .ink: 6 } }
+        /// For the large pictures of which the ink fits (`inkFits`).
+        public var ofInk: Bool { self == .ink || self == .faintInk }
+
+        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .noPaper: CardReader.blank; case .unsureAgain: CardReader.faint; case .ink: 6; case .faintInk: 12 } }
     }
 
     /// Several pictures of one size. Each is looked at on its own; their answers are written side by side, a word of every
@@ -241,7 +247,7 @@ public final class CardReader {
             return all
         } catch { letGo(); throw error }
     }
-    static let sureEnough = 0.98
+    public static let sureEnough = 0.98
     /// The same where more than blank paper was left out (`faint`): without that a 2 was read as 3, 0.986 sure.
     static let surer = 0.99
 

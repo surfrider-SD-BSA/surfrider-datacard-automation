@@ -69,7 +69,7 @@ if check {
 }
 t = Date()
 let set = try JSONDecoder().decode(Set_.self, from: Data(contentsOf: URL(fileURLWithPath: pics + ".json")))
-try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold, large: look != .ink && CardReader.isLarge(width: set.width, height: set.height))
+try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold, large: !look.ofInk && CardReader.isLarge(width: set.width, height: set.height))
 print(String(format: "reader put in in %.2f s", -t.timeIntervalSinceNow))
 most("reader in")
 let bytes = try Data(contentsOf: URL(fileURLWithPath: pics + ".gray"), options: .mappedIfSafe), size = set.width * set.height
@@ -94,7 +94,7 @@ var which = (0 ..< n).filter { keys?.contains(set.keys[$0]) ?? true }
 var took: [Double] = []   // seconds a picture, a batch at a time
 func picture(_ i: Int) -> [UInt8] { [UInt8](bytes[i * size ..< (i + 1) * size]) }
 // As in the app: large pictures whose ink does not fit on the Neural Engine are for the graphics chip, after the others.
-let large = look == .ink ? which.filter { !CardReader.inkFits(picture($0), width: set.width, height: set.height) } : [], small = Set(which).subtracting(large)
+let large = look.ofInk ? which.filter { !CardReader.inkFits(picture($0), width: set.width, height: set.height, look: look) } : [], small = Set(which).subtracting(large)
 which = which.filter(small.contains)
 let here = which.count
 which += large
@@ -102,7 +102,7 @@ let starts = Array(stride(from: 0, to: here, by: together)) + Array(stride(from:
 for start in starts {
     let t = Date()
     let part = Array(which[start ..< min(start + together, start < here ? here : which.count)])
-    if look == .ink, start == here { try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold, large: true); print("\(large.count) of \(which.count) for the graphics chip") }
+    if look.ofInk, start == here { try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold, large: true); print("\(large.count) of \(which.count) for the graphics chip") }
     let answers = try reader.read(part.map(picture), width: set.width, height: set.height, most: most, look: start < here ? look : .noFiller,
                                   guesses: part.map { Labels.guesses(picture: String(pics.split(separator: "-").last!), row: Int(set.keys[$0].split(separator: ":").last!)!, number: said[set.keys[$0]] ?? "") })
     for (i, a) in zip(part, answers) { out.append(["key": set.keys[i], "text": a.text, "conf": a.sure, "tokens": a.tokens]) }
