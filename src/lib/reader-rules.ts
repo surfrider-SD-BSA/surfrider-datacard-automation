@@ -17,7 +17,7 @@ export type Reading = readonly [value: number, sure: number];
 export interface ReadBox {
   card: string;
   row: number;
-  /** `clean2` always, `count` unless `askSecond` says no, `full` only when `settled` says no, and the other six only when `agreed` says no too. */
+  /** `clean2` always, `count` unless `askSecond` says no, `full` only when `settled` says no, the other six only when `agreed` says no too, and the last of those, `bigrow`, only when `askLast` says so. */
   reads: Partial<Record<Reader, Reading>>;
   /** Read with the written number covered. Null where that changes nothing (`checksFor`). */
   tally: Reading | null;
@@ -58,7 +58,8 @@ const SURE = 0.995;
 export const MOST_SHOWN = 40;
 
 const get = (b: ReadBox, r: Reader): Reading => {
-  const v = b.reads[r] ?? (r !== "clean2" && r !== "count" && r !== "full" && agreed(b) ? [b.reads.clean2![0], lowest(b)] as const : undefined);
+  const v = b.reads[r] ?? (r !== "clean2" && r !== "count" && r !== "full" && agreed(b) ? [b.reads.clean2![0], lowest(b)] as const
+    : r === "bigrow" && !askLast(b) ? [leading(b)[0], 0.5] as const : undefined);
   if (!v) throw new Error(`card ${b.card} row ${b.row}: reader ${r} has not read this box`);
   return v;
 };
@@ -136,6 +137,31 @@ export function checksFor(b: ReadBox, writeInRow: boolean): { tally: boolean; co
   if (empty(b)) return { tally: false, copy: false, rowCopy: false };
   const sure = settled(b), a = get(b, "clean2"), c = get(b, "count"), same = a[0] === c[0] && Math.min(a[1], c[1]) >= 0.95;
   return { tally: !sure || (a[0] > 0 && a[0] < 10), copy: !sure && !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
+}
+
+const BUT_LAST = VOTE.filter((r) => r !== "bigrow");
+
+/** What the readers without `bigrow` say together, and how far that is ahead of every other number. */
+function leading(b: ReadBox): readonly [value: number, ahead: number] {
+  const v = surest(b, BUT_LAST), others = new Map<number, number>();
+  let own = 0;
+  for (const r of BUT_LAST) { const [n, sure] = get(b, r), w = Math.max(sure, 0.01); if (n === v) own += w; else others.set(n, (others.get(n) ?? 0) + w); }
+  return [v, own - Math.max(0, ...others.values())];
+}
+
+/**
+ * Whether `bigrow` can still change a box: its pictures are large, and one costs
+ * as much as twenty of another reader's. Not where the other seven are more than
+ * its whole vote ahead, and a person sees the box for the same reason whatever it
+ * says. Asked when all the others and the checks are in. Three in ten of the open boxes go without it;
+ * on the 13 cleanups every number is the same and one box more is shown (1 January 2027).
+ */
+export function askLast(b: ReadBox): boolean {
+  const [v, ahead] = leading(b), c = b.tally?.[0] ?? 0;
+  if (v >= 1000 || ahead <= 1.0001) return true;
+  if (c > 0 && c !== v && TALLY.filter((r) => r !== "bigrow" && get(b, r)[0] === c).length === 2) return true;
+  const without: ReadBox = { ...b, reads: { ...b.reads, bigrow: [v, 1] } }, ours = answer(without);   // the same number with any reading of `bigrow`
+  return !mustSee(b, ours) && !(doubt(b, DOUBT.filter((r) => r !== "bigrow"), ours) * (DOUBT.length - 1) / DOUBT.length > 0.2);
 }
 
 function surest(b: ReadBox, who: readonly Reader[]): number {

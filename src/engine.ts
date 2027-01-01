@@ -61,6 +61,7 @@ import {
 import * as pictures from "./lib/reader-pictures";
 import {
   answer,
+  askLast,
   askSecond,
   checksFor,
   readCleanup,
@@ -781,6 +782,11 @@ function handOpen() {
   return { boxes: [...state.handBoxes.values()].filter((b) => !settled(b) && !b.faint && !agreed(b)).map((b) => [Number(b.card), b.row]) };
 }
 
+/** After those and the checks: the ones the last of the six can still change (`askLast`). */
+function handLast() {
+  return { boxes: [...state.handBoxes.values()].filter((b) => !settled(b) && !b.faint && !agreed(b) && askLast(b)).map((b) => [Number(b.card), b.row]) };
+}
+
 /**
  * Every box is read: the numbers, who looks at what, and the cards as they now
  * are. The rows are let go. `detail` adds what every reader said, for checking
@@ -989,6 +995,7 @@ const METHODS: Record<string, (params: any) => unknown | Promise<unknown>> = {
   handReads,
   handUnsettled,
   handOpen,
+  handLast,
   handFinish,
   export: exportWorkbook,
   reset,

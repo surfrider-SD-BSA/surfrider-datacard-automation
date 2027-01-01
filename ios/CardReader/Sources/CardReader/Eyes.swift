@@ -2,29 +2,34 @@
 // for the picture half and four for the text half, with the model's own weights in them (ios/make-eyes.py). A reader's
 // add-ons are handed over with every picture, so that the chip is set up once for all nine.
 //
-// The text half takes a set number of words, and most pictures leave room for more than a hundred. Every number of one and
-// two digits is put there, each word looking only at the picture, the question and the digit before it, so that one look
-// gives what would otherwise be written a word at a time: the same sums, only done at once.
+// The text half takes a set number of words, 192 or 320. What room the picture and the question leave is used for the words
+// that may come next, each looking only at the picture, the question and the word before it, so that one look gives what
+// would otherwise be written a word at a time: the same sums, only done at once. In the small size that is each digit, and
+// nine answers in ten have no more than one; in the large one every number of one and two digits.
 import CoreML
 import Foundation
 import MLX
 
 final class Eyes {
     /// How many pieces of 14 x 14 a picture may have: each has its own function in the files. Larger ones are for the graphics chip.
-    static let pieces = [640, 1040]
-    private static let words = 320, rank = 64, hidden = 1536, layers = 16, hide = Float16(-30_000)
+    static let pieces = [448, 640, 768, 1040]
+    private static let words = [192, 320], rank = 64, hidden = 1536, layers = 16, hide = Float16(-30_000)
 
     /// The picture half, 6 layers a file, and the text half, 4 a file.
     private let files: [URL]
     private static let eyes = 0 ..< 4, text = 4 ..< 8
     private var loaded: [String: MLModel] = [:]
     private var addOns: [[String: MLFeatureValue]] = []
-    private var spare: [[String: MLMultiArray]] = []   // room for what the text half is given, written anew for each look
+    private var spare: [Int: [[String: MLMultiArray]]] = [:]   // room for what the text half is given, by its size, written anew for each look
 
     init(_ folder: URL) { files = ["eyes", "text"].flatMap { half in "abcd".map { "\(half)-\($0)" } }.map { folder.appendingPathComponent($0 + ".mlmodelc") } }
 
-    /// The set size for a picture of `squares` squares (four pieces each).
-    static func size(for squares: Int) -> Int? { pieces.first { $0 >= squares * 4 } }
+    /// The sizes in use for pictures of `whole` squares (four pieces each), blank paper and all. Not every one that would
+    /// do: each takes memory, and few of the wide pictures are as good as empty.
+    private static func sizes(of whole: Int) -> [Int] { whole * 4 <= 640 ? [448, 640] : [640, 768, 1040] }
+
+    /// The set size for `squares` squares of a picture that has `whole`.
+    static func size(for squares: Int, of whole: Int) -> Int? { sizes(of: whole).first { $0 >= squares * 4 } }
 
     // MARK: The files
 
@@ -42,7 +47,7 @@ final class Eyes {
 
     /// The first time after the app is put on a phone, iOS makes each file ready for its chip, which takes minutes in all; it keeps that, and loading takes no time from then on.
     func ready(_ told: (String, Double) throws -> Void = { _, _ in }) throws {
-        for (file, size) in Self.pieces.flatMap({ n in Self.eyes.map { ($0, n) } }) + Self.text.map { ($0, Self.words) } {
+        for (file, size) in Self.pieces.flatMap({ n in Self.eyes.map { ($0, n) } }) + Self.words.flatMap { n in Self.text.map { ($0, n) } } {
             let t = Date()
             _ = try model(file, size)
             loaded = [:]
@@ -51,7 +56,7 @@ final class Eyes {
     }
 
     /// Each loaded file holds 0.1 GB of the phone's memory, which is not in the app's own count: the sizes not in use are let go of.
-    func only(_ size: Int) { for n in Self.pieces where n != size { for f in Self.eyes { loaded["\(f)p\(n)"] = nil } } }
+    func only(for whole: Int) { for n in Self.pieces where !Self.sizes(of: whole).contains(n) { for f in Self.eyes { loaded["\(f)p\(n)"] = nil } } }
 
     func letGo() { loaded = [:]; addOns = [] }
 
@@ -138,14 +143,14 @@ final class Eyes {
     struct Word { let what: [Float16], place: (Int32, Int32, Int32) }
 
     /// A look at some words, all but the picture's own written down. Give it back (`done`) for its room to be used again.
-    struct Ask { let squares: Range<Int>, words: Int; fileprivate let room: [String: MLMultiArray] }
-    func done(_ ask: Ask) { spare.append(ask.room) }
+    struct Ask { let squares: Range<Int>, words: Int; fileprivate let size: Int, room: [String: MLMultiArray] }
+    func done(_ ask: Ask) { spare[ask.size, default: []].append(ask.room) }
 
     /// How the last of `words` is seen after all of them, and each of `after` (a word, and which one it comes behind: -1 is the last of `words`, others come before it in `after`).
     func ask(_ words: [Word], squares: Range<Int>, after: [(word: Word, behind: Int)]) throws -> Ask {
-        let n = Self.words, all = words + after.map { $0.word }
-        guard all.count <= n else { throw ReaderError.message("\(all.count) words are too many") }
-        let room = try spare.popLast() ?? ["x": Self.room([1, Self.hidden, 1, n]), "cos": Self.room([1, 64, 1, n]), "sin": Self.room([1, 64, 1, n]), "mask": Self.room([1, n, 1, n])]
+        let all = words + after.map { $0.word }
+        guard let n = Self.words.first(where: { $0 >= all.count }) else { throw ReaderError.message("\(all.count) words are too many") }
+        let room = try spare[n]?.popLast() ?? ["x": Self.room([1, Self.hidden, 1, n]), "cos": Self.room([1, 64, 1, n]), "sin": Self.room([1, 64, 1, n]), "mask": Self.room([1, n, 1, n])]
         room["x"]!.withUnsafeMutableBytes { to, st in
             let x = to.bindMemory(to: Float16.self)
             // Places left over hold a word too, for the sums there must come out; nothing looks at them.
@@ -171,7 +176,7 @@ final class Eyes {
                 }
             }
         }
-        return Ask(squares: squares, words: words.count, room: room)
+        return Ask(squares: squares, words: words.count, size: n, room: room)
     }
 
     /// `seen`: what `look` gave.
@@ -183,7 +188,7 @@ final class Eyes {
                 for r in 0 ..< Self.hidden { for i in ask.squares { x[r * st[1] + i * st[3]] = f[r * fs[1] + (i - ask.squares.lowerBound) * fs[3]] } }
             }
         }
-        return try through(Self.text, Self.words, ask.room.mapValues { MLFeatureValue(multiArray: $0) })
+        return try through(Self.text, ask.size, ask.room.mapValues { MLFeatureValue(multiArray: $0) })
     }
 
     /// From what `read` gave, the word at `i` of `after`; -1 is the last of `words`.
@@ -195,8 +200,8 @@ final class Eyes {
     }
     private static let speeds = (0 ..< 64).map { 1 / pow(Float(10_000), Float($0 * 2) / 128) }
 
-    /// How many more words fit behind these.
-    static func room(after count: Int) -> Int { words - count }
+    /// How many more words fit behind these, in the large size and in the small.
+    static func room(after count: Int, small: Bool = false) -> Int { (small ? words.first! : words.last!) - count }
 }
 
 /// The Neural Engine's work, a piece at a time and in order, beside the work of the thread that asks for it.

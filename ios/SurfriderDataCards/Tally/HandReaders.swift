@@ -73,7 +73,7 @@ enum HandReaders {
     static let engine = Task<URL?, Never>.detached(priority: .utility) {
         guard available, let eyes else { return nil }
         let wasReady = tidy()
-        // It takes about 2 GB of the phone. A full one is left alone, and the graphics chip does the reading.
+        // It takes about 3.5 GB of the phone. A full one is left alone, and the graphics chip does the reading.
         let free = { (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0 }, room = free()
         #if READER_TIMING
         let roomNeeded = ProcessInfo.processInfo.environment["ROOM"].flatMap { Int64($0) } ?? Self.roomNeeded
@@ -101,7 +101,7 @@ enum HandReaders {
     }
     /// Why the Neural Engine is not used, if it is not.
     nonisolated(unsafe) private(set) static var noEngine: String?
-    private static let roomNeeded: Int64 = 3_000_000_000, roomLeft: Int64 = 1_000_000_000, readyKey = "readersReadyFor"
+    private static let roomNeeded: Int64 = 5_000_000_000, roomLeft: Int64 = 1_000_000_000, readyKey = "readersReadyFor"
 
     /// What iOS makes of the files is kept among the app's caches, over a gigabyte. It does not clear away what an app closed in the
     /// middle of it leaves there, as much again each time, nor what was made for the app before an update. Called before
@@ -380,7 +380,8 @@ extension Engine {
         try await run(HandReaders.rest, over: open.boxes)   // the first of them is the reader that counted the tallies
         try await run([HandReaders.copy], over: unsettled.copy)
         try await run([HandReaders.copyRow], over: unsettled.rowCopy)
-        try await run([HandReaders.larger], over: run([HandReaders.large], over: open.boxes))
+        let last: HandBoxes = try await call("handLast", params: [String: String]())
+        try await run([HandReaders.larger], over: run([HandReaders.large], over: last.boxes))
         timed.append(String(format: "off the screen %d times, %.0f s; %@", OnScreen.now.left - left, OnScreen.shared.waited - waited, await reader.trouble.map { "Neural Engine given up: " + $0 } ?? noEngine.map { "no Neural Engine: " + $0 } ?? "no trouble"))
         #if DEBUG
         // What every reader said about every box, for checking the app against the tests.
