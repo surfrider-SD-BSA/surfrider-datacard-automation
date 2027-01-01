@@ -151,19 +151,31 @@ public final class CardReader {
         try read([gray], width: width, height: height, most: most)[0]
     }
 
+    /// How much of a picture the model is shown. It works as long as what it is shown is large, and half of a picture is
+    /// bare paper, and the filler round the box and the row.
+    public enum Look: String, Sendable {
+        case whole
+        /// Without the squares that are one even shade: filler, and paper with nothing at all on it.
+        case noFiller
+        /// Without the blank paper either (`blank`).
+        case noPaper
+        /// Without the blank paper first, and then whole where the reader is not `sureEnough`. Long rows of tallies are
+        /// miscounted without the paper between them (2 more wrong in 220), but every answer that changed was one the
+        /// reader was under 0.98 sure of.
+        case unsureAgain
+
+        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .noPaper, .unsureAgain: CardReader.blank } }
+    }
+
     /// Several pictures of one size. Each is looked at on its own; their answers are written side by side, a word of every
     /// one at a time, which costs little more than one answer.
-    ///
-    /// `quickly`: first without the blank squares, in half the time, and then whole where the reader is not `sureEnough`.
-    /// Long rows of tallies are miscounted without the paper between them (2 more wrong in 220), but every answer that
-    /// changed was one the reader was under 0.98 sure of.
-    public func read(_ pictures: [[UInt8]], width: Int, height: Int, most: Int = 8, quickly: Bool = false) throws -> [Answer] {
+    public func read(_ pictures: [[UInt8]], width: Int, height: Int, most: Int = 8, look: Look = .whole) throws -> [Answer] {
         guard let prompt = fixed.prompts["\(width)x\(height)"] else { throw ReaderError.message("no question for \(width)x\(height)") }
         do {
-            var all = try readNow(prompt, pictures, width: width, height: height, most: most, whole: !quickly)
-            let unsure = quickly ? all.indices.filter { all[$0].sure < Self.sureEnough } : []
+            var all = try readNow(prompt, pictures, width: width, height: height, most: most, look: look)
+            let unsure = look == .unsureAgain ? all.indices.filter { all[$0].sure < Self.sureEnough } : []
             if !unsure.isEmpty {
-                for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, whole: true)) { all[i] = a }
+                for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, look: .whole)) { all[i] = a }
             }
             return all
         } catch { letGo(); throw error }
@@ -180,22 +192,23 @@ public final class CardReader {
     /// looks for is 14 darker than the paper.
     static let blank = 4
 
-    /// The 28 x 28 squares with anything in them, in reading order; all of them if `whole`. The others are half of a
-    /// picture: bare paper, and the filler round the box and the row. What the model is shown stays where it was.
-    static func squares(_ gray: [UInt8], width: Int, height: Int, whole: Bool) -> [Int32] {
+    /// The 28 x 28 squares the model is shown, in reading order: those with more than `most` between their lightest and
+    /// darkest point, or all of them. What it is shown stays where it was.
+    static func squares(_ gray: [UInt8], width: Int, height: Int, over most: Int?) -> [Int32] {
         let n = 28, across = width / n, all = 0 ..< (height / n) * across
-        let kept = whole ? Array(all) : gray.withUnsafeBufferPointer { g in
+        guard let most else { return all.map(Int32.init) }
+        let kept = gray.withUnsafeBufferPointer { g in
             all.filter { k in
                 let x = k % across * n, y = k / across * n
                 var low = UInt8.max, high = UInt8.min
                 for r in y ..< y + n { for v in g[(r * width + x) ..< (r * width + x + n)] { low = min(low, v); high = max(high, v) } }
-                return Int(high) - Int(low) > blank
+                return Int(high) - Int(low) > most
             }
         }
         return (kept.isEmpty ? Array(all) : kept).map(Int32.init)
     }
 
-    private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, whole: Bool) throws -> [Answer] {
+    private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, look: Look) throws -> [Answer] {
         try withError { failure in
             // The chip is given the next layer while it works on this one, so it never stands still waiting to be asked. Not
             // all of them at once (`waiting`): every layer in hand holds memory.
@@ -208,7 +221,7 @@ public final class CardReader {
                 try failure.check()
             }
             let begun = try pictures.map { gray in
-                let b = try model.start(prompt: prompt, pieces: input(gray, width: width, height: height), squares: Self.squares(gray, width: width, height: height, whole: whole),
+                let b = try model.start(prompt: prompt, pieces: input(gray, width: width, height: height), squares: Self.squares(gray, width: width, height: height, over: look.most),
                                         gh: height / 14, gw: width / 14, step: step)
                 try step([b.scores] + b.memo.keys.compactMap { $0 } + b.memo.values.compactMap { $0 })
                 return b

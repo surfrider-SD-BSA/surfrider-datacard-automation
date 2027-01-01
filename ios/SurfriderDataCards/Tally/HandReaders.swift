@@ -26,28 +26,27 @@ enum HandReaders {
         let addOns: [String: Float]
         /// The longest answer, in the model's word pieces.
         var most = 8
-        /// Without the blank parts of the picture first, and whole only where the reader is then unsure (`CardReader.read`).
-        /// Not for the checks: their answers are read for what they hint at, sure or not.
-        var quickly = true
+        /// How much of the picture it is shown. The checks are not asked again where they are unsure: their answers are read for what they hint at, sure or not.
+        var look = CardReader.Look.unsureAgain
     }
 
     /// The first reads every box, the second every one but the surely empty. Where they agree and are both very sure, no other reader is needed.
     static let first = Pass(reader: "clean2", picture: "row", addOns: ["clean": 0.5, "crowdf": 0.5]), second = Pass(reader: "count", picture: "tallies", addOns: ["count": 1])
     /// Reads the boxes those two do not settle, about one in six.
     static let third = Pass(reader: "full", picture: "row", addOns: ["full": 1])
-    /// These read the ones the third does not agree on either, or not surely.
+    /// These read the ones the third does not agree on either, or not surely. They see the whole picture at once: most of these they would have to see again.
     static let rest = [
-        Pass(reader: "crowd", picture: "row", addOns: ["crowd": 1]),
-        Pass(reader: "more", picture: "tallies", addOns: ["more": 1]),
-        Pass(reader: "marks", picture: "tallies", addOns: ["marks": 1]),
-        Pass(reader: "hard", picture: "row", addOns: ["hard": 1]),
-        Pass(reader: "soup", picture: "row", addOns: ["full": 0.5, "hard": 0.5]),
-        Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1]),
+        Pass(reader: "crowd", picture: "row", addOns: ["crowd": 1], look: .whole),
+        Pass(reader: "more", picture: "tallies", addOns: ["more": 1], look: .whole),
+        Pass(reader: "marks", picture: "tallies", addOns: ["marks": 1], look: .whole),
+        Pass(reader: "hard", picture: "row", addOns: ["hard": 1], look: .whole),
+        Pass(reader: "soup", picture: "row", addOns: ["full": 0.5, "hard": 0.5], look: .whole),
+        Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .whole),
     ]
     /// The tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
     /// Which boxes each is for: `checksFor` in src/lib/reader-rules.ts.
-    static let tallies = Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1], quickly: false)
-    static let copy = Pass(reader: "copy", picture: "copy", addOns: [:], most: 24, quickly: false), copyRow = Pass(reader: "copyrow", picture: "copyrow", addOns: [:], most: 48, quickly: false)
+    static let tallies = Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1], look: .noFiller)
+    static let copy = Pass(reader: "copy", picture: "copy", addOns: [:], most: 24, look: .noPaper), copyRow = Pass(reader: "copyrow", picture: "copyrow", addOns: [:], most: 48, look: .noPaper)
 
     /// Pictures read at a time.
     static let together = 8
@@ -92,7 +91,7 @@ actor HandReader {
         asked += 1
         let name = folder.appendingPathComponent("ask-\(ProcessInfo.processInfo.processIdentifier)-\(asked)"), reply = name.appendingPathExtension("reply")
         try gray.write(to: name.appendingPathExtension("gray"))
-        let ask: [String: Any] = ["width": width, "height": height, "most": pass.most, "addOns": pass.addOns, "fold": folded, "quickly": pass.quickly]
+        let ask: [String: Any] = ["width": width, "height": height, "most": pass.most, "addOns": pass.addOns, "fold": folded, "look": pass.look.rawValue]
         try JSONSerialization.data(withJSONObject: ask).write(to: name.appendingPathExtension("json"), options: .atomic)
         while !FileManager.default.fileExists(atPath: reply.path) { try await Task.sleep(nanoseconds: 20_000_000) }
         defer { try? FileManager.default.removeItem(at: reply) }
@@ -134,7 +133,7 @@ actor HandReader {
 
     func read(_ pass: HandReaders.Pass, gray: Data, width: Int, height: Int) async throws -> [Answer] {
         let pictures = stride(from: 0, to: gray.count, by: width * height).map { [UInt8](gray[$0 ..< $0 + width * height]) }
-        return try await onScreen { try reader.read(pictures, width: width, height: height, most: pass.most, quickly: pass.quickly) }.map { Answer(text: $0.text, sure: $0.sure) }
+        return try await onScreen { try reader.read(pictures, width: width, height: height, most: pass.most, look: pass.look) }.map { Answer(text: $0.text, sure: $0.sure) }
     }
     #endif
 }
@@ -330,7 +329,7 @@ enum ReaderTiming {
                 var said: [[String: Any]] = []
                 for start in stride(from: 0, to: min(n, set.keys.count), by: HandReaders.together) {
                     let part = start ..< min(start + HandReaders.together, n, set.keys.count)
-                    let answers = try reader.read(part.map { [UInt8](gray[$0 * size ..< ($0 + 1) * size]) }, width: set.width, height: set.height, most: pass.most, quickly: pass.quickly)
+                    let answers = try reader.read(part.map { [UInt8](gray[$0 * size ..< ($0 + 1) * size]) }, width: set.width, height: set.height, most: pass.most, look: pass.look)
                     for (i, a) in zip(part, answers) { said.append(["key": set.keys[i], "text": a.text, "conf": a.sure]) }
                 }
                 try JSONSerialization.data(withJSONObject: said).write(to: out.appendingPathComponent("\(pass.reader)-\(waiting).json"))
