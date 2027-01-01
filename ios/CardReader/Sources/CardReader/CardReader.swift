@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 import MLX
 import MLXNN
@@ -65,7 +66,8 @@ public final class CardReader {
     /// waited for, and takes little more memory; 2 is no faster than 1. The answers are the same.
     public var waiting = 0
     /// Seconds the Neural Engine has worked so far.
-    public private(set) var eyesTook = 0.0
+    public var eyesTook: Double { chip.took }
+    private let chip = Chip()
 
     // Without `withError` a failure in MLX (no memory, or the graphics chip refused) would close the app; with it, it is thrown.
 
@@ -254,7 +256,10 @@ public final class CardReader {
     private func filled(_ squares: [Int32], _ gray: [UInt8], width: Int, height: Int) -> [Int32] {
         guard onEngine else { return squares }
         let all = width * height / 784
-        guard let size = Eyes.size(for: squares.count).map({ $0 / 4 }), size < all else { return (0 ..< all).map(Int32.init) }
+        let most = Eyes.pieces.last! / 4, size = (Eyes.size(for: squares.count) ?? Eyes.pieces.last!) / 4
+        guard size < all else { return (0 ..< all).map(Int32.init) }
+        // A large picture has more squares than the chip takes: the ones with the most on them.
+        let squares = squares.count > most ? [] : squares
         let has = Set(squares), n = 28, across = width / n
         let spread = { (k: Int) -> Int in
             var low = UInt8.max, high = UInt8.min
@@ -280,13 +285,9 @@ public final class CardReader {
             let gh = height / 14, gw = width / 14, shown = pictures.map { filled(Self.squares($0, width: width, height: height, over: look.most), $0, width: width, height: height) }
             if onEngine, let eyes = model.eyes {
                 if width * height / 196 <= Eyes.pieces[0] { eyes.only(Eyes.pieces[0]) }
-                return try zip(pictures, shown).map {
-                    let t = Date()
-                    defer { eyesTook -= t.timeIntervalSinceNow }
-                    let answer = try answer(eyes, prompt, $0, squares: $1, width: width, height: height, most: most)
-                    try failure.check()
-                    return answer
-                }
+                let answers = try engineReads(eyes, prompt, pictures, shown: shown, width: width, height: height, most: most)
+                try failure.check()
+                return answers
             }
             let begun = try pictures.indices.map { i in
                 let seen = try model.vision(input(pictures[i], width: width, height: height), squares: shown[i], gh: gh, gw: gw, step: step)
@@ -309,35 +310,61 @@ public final class CardReader {
         return w
     }
 
-    /// One picture on the Neural Engine.
-    private func answer(_ eyes: Eyes, _ prompt: [Int32], _ gray: [UInt8], squares: [Int32], width: Int, height: Int, most: Int) throws -> Answer {
+    /// A picture on its way through the Neural Engine.
+    private struct Going {
+        let i: Int, squares: Range<Int>, next: Int32
+        var words: [Eyes.Word], tokens: [Int] = [], sure = 0.0
+        /// What is asked now: the words that may come next and where they are in `ask`.
+        var ask: Eyes.Ask, place: [[Int]: Int], job: Chip.Job<(seen: MLMultiArray, out: MLMultiArray)>
+    }
+
+    /// The pictures on the Neural Engine, two under way at once: one is looked at while the other is made ready or its answer written.
+    private func engineReads(_ eyes: Eyes, _ prompt: [Int32], _ pictures: [[UInt8]], shown: [[Int32]], width: Int, height: Int, most: Int) throws -> [Answer] {
+        defer { chip.finish() }   // also when it is stopped: nothing may change under the chip's hands
         let gh = height / 14, gw = width / 14, first = prompt.firstIndex(of: Int32(Sizes().picture))!, count = gh / 2 * (gw / 2)
-        guard mayGoOn() else { throw ReaderError.stopped }
-        let seen = try eyes.look(input(gray, width: width, height: height), squares: squares, turns: model.vision.turns(gh: gh, gw: gw))
-        let (places, next) = CardModel.places(before: first, after: prompt.count - first - count, squares: squares, gh: gh, gw: gw)
-        let asked = Array(prompt[..<first]) + squares.map { _ in prompt[first] } + Array(prompt[(first + count)...])
-        var words = zip(asked, places).map { Eyes.Word(what: own($0), place: $1) }, tokens: [Int] = [], sure = 0.0
-        func word(_ token: Int, _ at: Int) -> Eyes.Word { let p = next + Int32(at); return Eyes.Word(what: own(Int32(token)), place: (p, p, p)) }
-        while true {
-            guard mayGoOn() else { throw ReaderError.stopped }
-            // What may come next, as far as there is room: each digit, and then each two.
+        let turns = model.vision.turns(gh: gh, gw: gw)
+        // What may come next, as far as there is room: each digit, and then each two.
+        func question(_ words: [Eyes.Word], _ squares: Range<Int>, next: Int32, written: Int) throws -> (Eyes.Ask, [[Int]: Int]) {
             var after: [(word: Eyes.Word, behind: Int)] = [], place: [[Int]: Int] = [[]: -1]
             for length in 1 ... 2 where Eyes.room(after: words.count + after.count) >= (length == 1 ? 10 : 100) {
-                for before in length == 1 ? [[]] : digits.map({ [$0] }) { for d in digits { place[before + [d]] = after.count; after.append((word(d, tokens.count + length - 1), place[before]!)) } }
+                let p = next + Int32(written + length - 1)
+                for before in length == 1 ? [[]] : digits.map({ [$0] }) { for d in digits { place[before + [d]] = after.count; after.append((Eyes.Word(what: own(Int32(d)), place: (p, p, p)), place[before]!)) } }
             }
-            let look = try eyes.read(seen, squares: first ..< first + squares.count, words, after: after)
+            return (try eyes.ask(words, squares: squares, after: after), place)
+        }
+        func begin(_ i: Int) throws -> Going {
+            guard mayGoOn() else { throw ReaderError.stopped }
+            let squares = shown[i], (places, next) = CardModel.places(before: first, after: prompt.count - first - count, squares: squares, gh: gh, gw: gw)
+            let asked = Array(prompt[..<first]) + squares.map { _ in prompt[first] } + Array(prompt[(first + count)...])
+            let words = zip(asked, places).map { Eyes.Word(what: own($0), place: $1) }, range = first ..< first + squares.count
+            let picture = try eyes.picture(input(pictures[i], width: width, height: height), squares: squares, turns: turns), (ask, place) = try question(words, range, next: next, written: 0)
+            return Going(i: i, squares: range, next: next, words: words, ask: ask, place: place, job: chip.start { let seen = try eyes.look(picture); return (seen, try eyes.read(seen, ask)) })
+        }
+        var answers = [Answer?](repeating: nil, count: pictures.count), going: [Going] = [], begun = 0
+        while begun < pictures.count || !going.isEmpty {
+            while going.count < 2, begun < pictures.count { going.append(try begin(begun)); begun += 1 }
+            var g = going.removeFirst()
+            let (seen, out) = try g.job.wait()
             var come: [Int] = []
-            while let at = place[come] {
-                let scores = logSoftmax(model.text.scores(MLXArray(look(at), [1, 1, Sizes().hidden]).asType(model.text.model.embed.weight.dtype)).asType(.float32), axis: -1), best = argMax(scores, axis: -1)
+            while answers[g.i] == nil, let at = g.place[come] {
+                guard mayGoOn() else { throw ReaderError.stopped }
+                let scores = logSoftmax(model.text.scores(MLXArray(Eyes.seen(out, g.ask, at: at), [1, 1, Sizes().hidden]).asType(model.text.model.embed.weight.dtype)).asType(.float32), axis: -1), best = argMax(scores, axis: -1)
                 let value = takeAlong(scores, best.expandedDimensions(axis: 1), axis: 1)
                 eval(best, value)
                 let token = Int(best.asArray(Int32.self)[0])
-                sure += Double(value.asArray(Float.self)[0])
-                tokens.append(token); come.append(token)
-                if fixed.ends.contains(token) || tokens.count >= most { return Answer(text: self.words(tokens), tokens: tokens, sure: exp(sure)) }
+                g.sure += Double(value.asArray(Float.self)[0])
+                g.tokens.append(token); come.append(token)
+                if fixed.ends.contains(token) || g.tokens.count >= most { answers[g.i] = Answer(text: words(g.tokens), tokens: g.tokens, sure: exp(g.sure)) }
             }
-            words += come.enumerated().map { word($1, tokens.count - come.count + $0) }
+            eyes.done(g.ask)
+            guard answers[g.i] == nil else { continue }
+            g.words += come.enumerated().map { let p = g.next + Int32(g.tokens.count - come.count + $0); return Eyes.Word(what: own(Int32($1)), place: (p, p, p)) }
+            guard mayGoOn() else { throw ReaderError.stopped }
+            let (ask, place) = try question(g.words, g.squares, next: g.next, written: g.tokens.count)
+            (g.ask, g.place, g.job) = (ask, place, chip.start { (seen, try eyes.read(seen, ask)) })
+            going.append(g)
         }
+        return answers.map { $0! }
     }
 
     /// Writes the answers out, a word of each at a time, until all are done.

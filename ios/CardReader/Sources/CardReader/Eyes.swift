@@ -17,7 +17,7 @@ final class Eyes {
     private let files: [URL]
     private var loaded: [String: MLModel] = [:]
     private var addOns: [[String: MLFeatureValue]] = []
-    private var room: [String: MLMultiArray] = [:]   // what the text half is given, written anew for each look
+    private var spare: [[String: MLMultiArray]] = []   // room for what the text half is given, written anew for each look
 
     init(_ folder: URL) { files = ["eyes-a", "eyes-b", "text-a", "text-b"].map { folder.appendingPathComponent($0 + ".mlmodelc") } }
 
@@ -108,30 +108,40 @@ final class Eyes {
 
     // MARK: Looking
 
-    /// The picture as the text half takes it, a word for each square. `pieces` and `turns` are of the whole picture, `squares` the ones it is shown.
-    func look(_ pieces: MLXArray, squares: [Int32], turns: (MLXArray, MLXArray)) throws -> MLMultiArray {
+    // Only `look` and `read` use the chip, and they ask nothing of MLX: they run on a queue of their own (`Chip`), while the
+    // next picture is made ready and the last answer is written. The chip would stand still meanwhile.
+
+    /// A picture as the files take it.
+    struct Picture { let pieces: Int, x: MLFeatureValue, place: [String: MLFeatureValue] }
+
+    /// `pieces` and `turns` are of the whole picture, `squares` the ones it is shown.
+    func picture(_ pieces: MLXArray, squares: [Int32], turns: (MLXArray, MLXArray)) throws -> Picture {
         let n = squares.count * 4, kept = MLXArray(squares.flatMap { k in (0 ..< 4).map { k * 4 + $0 } })
         guard Self.pieces.contains(n) else { throw ReaderError.message("the Neural Engine does not take \(n) pieces") }
         let side = { (x: MLXArray, wide: Int) in try Self.given(x[kept].reshaped(n, wide).T, [1, wide, 1, n]) }
-        let place = ["cos": try side(turns.0, 64), "sin": try side(turns.1, 64)]
-        let half = try run(0, n, place.merging(["x": side(pieces, 1176)]) { $1 })
-        return try run(1, n, place.merging(["x": half]) { $1 }).multiArrayValue!
+        return try Picture(pieces: n, x: side(pieces, 1176), place: ["cos": side(turns.0, 64), "sin": side(turns.1, 64)])
+    }
+
+    /// The picture as the text half takes it, a word for each square.
+    func look(_ p: Picture) throws -> MLMultiArray {
+        let half = try run(0, p.pieces, p.place.merging(["x": p.x]) { $1 })
+        return try run(1, p.pieces, p.place.merging(["x": half]) { $1 }).multiArrayValue!
     }
 
     /// A word for the text half: the question's and the answer's by their own numbers, the picture's from `look`. `place`: where it is in time, down and across.
     struct Word { let what: [Float16], place: (Int32, Int32, Int32) }
 
+    /// A look at some words, all but the picture's own written down. Give it back (`done`) for its room to be used again.
+    struct Ask { let squares: Range<Int>, words: Int; fileprivate let room: [String: MLMultiArray] }
+    func done(_ ask: Ask) { spare.append(ask.room) }
+
     /// How the last of `words` is seen after all of them, and each of `after` (a word, and which one it comes behind: -1 is the last of `words`, others come before it in `after`).
-    func read(_ seen: MLMultiArray, squares: Range<Int>, _ words: [Word], after: [(word: Word, behind: Int)]) throws -> (Int) -> [Float16] {
+    func ask(_ words: [Word], squares: Range<Int>, after: [(word: Word, behind: Int)]) throws -> Ask {
         let n = Self.words, all = words + after.map { $0.word }
         guard all.count <= n else { throw ReaderError.message("\(all.count) words are too many") }
-        for (name, shape) in [("x", [1, Self.hidden, 1, n]), ("cos", [1, 1, 64, n]), ("sin", [1, 1, 64, n]), ("mask", [1, 1, n, n])] where room[name] == nil { room[name] = try Self.room(shape) }
+        let room = try spare.popLast() ?? ["x": Self.room([1, Self.hidden, 1, n]), "cos": Self.room([1, 64, 1, n]), "sin": Self.room([1, 64, 1, n]), "mask": Self.room([1, n, 1, n])]
         room["x"]!.withUnsafeMutableBytes { to, st in
             let x = to.bindMemory(to: Float16.self)
-            seen.withUnsafeBytes { from in
-                let f = from.bindMemory(to: Float16.self), fs = seen.strides.map(\.intValue)
-                for r in 0 ..< Self.hidden { for i in squares { x[r * st[1] + i * st[3]] = f[r * fs[1] + (i - squares.lowerBound) * fs[3]] } }
-            }
             // Places left over hold a word too, for the sums there must come out; nothing looks at them.
             for i in 0 ..< n where !squares.contains(i) { let w = all[min(i, all.count - 1)].what; for r in 0 ..< Self.hidden { x[r * st[1] + i * st[3]] = w[r] } }
         }
@@ -140,35 +150,77 @@ final class Eyes {
                 let c = to.bindMemory(to: Float16.self)
                 for i in 0 ..< n {
                     let p = all[min(i, all.count - 1)].place
-                    for j in 0 ..< 64 { c[j * st[2] + i * st[3]] = Float16(turn(Float(j < 16 ? p.0 : j < 40 ? p.1 : p.2) * Self.speeds[j])) }
+                    for j in 0 ..< 64 { c[j * st[1] + i * st[3]] = Float16(turn(Float(j < 16 ? p.0 : j < 40 ? p.1 : p.2) * Self.speeds[j])) }
                 }
             }
         }
         room["mask"]!.withUnsafeMutableBytes { to, st in
             let m = to.bindMemory(to: Float16.self)
             for i in 0 ..< n {
-                let row = i * st[2]
-                if i < words.count { for j in 0 ..< n { m[row + j * st[3]] = j <= i ? 0 : Self.hide } } else {
+                // What word i may look at, downwards.
+                if i < words.count { for j in 0 ..< n { m[j * st[1] + i * st[3]] = j <= i ? 0 : Self.hide } } else {
                     let before = i < all.count ? words.count + after[i - words.count].behind : -1
-                    for j in 0 ..< n { m[row + j * st[3]] = before >= 0 ? m[before * st[2] + j * st[3]] : Self.hide }
-                    m[row + i * st[3]] = 0
+                    for j in 0 ..< n { m[j * st[1] + i * st[3]] = before >= 0 ? m[j * st[1] + before * st[3]] : Self.hide }
+                    m[i * st[1] + i * st[3]] = 0
                 }
             }
         }
-        let same = ["cos", "sin", "mask"].reduce(into: [:]) { $0[$1] = MLFeatureValue(multiArray: room[$1]!) }
-        let half = try run(2, n, same.merging(["x": MLFeatureValue(multiArray: room["x"]!)]) { $1 })
-        let out = try run(3, n, same.merging(["x": half]) { $1 }).multiArrayValue!
-        return { i in
-            out.withUnsafeBytes { from in
-                let f = from.bindMemory(to: Float16.self), st = out.strides.map(\.intValue), at = words.count + i
-                return (0 ..< Self.hidden).map { f[$0 * st[1] + at * st[3]] }
+        return Ask(squares: squares, words: words.count, room: room)
+    }
+
+    /// `seen`: what `look` gave.
+    func read(_ seen: MLMultiArray, _ ask: Ask) throws -> MLMultiArray {
+        ask.room["x"]!.withUnsafeMutableBytes { to, st in
+            let x = to.bindMemory(to: Float16.self)
+            seen.withUnsafeBytes { from in
+                let f = from.bindMemory(to: Float16.self), fs = seen.strides.map(\.intValue)
+                for r in 0 ..< Self.hidden { for i in ask.squares { x[r * st[1] + i * st[3]] = f[r * fs[1] + (i - ask.squares.lowerBound) * fs[3]] } }
             }
+        }
+        let given = ask.room.mapValues { MLFeatureValue(multiArray: $0) }, half = try run(2, Self.words, given)
+        return try run(3, Self.words, given.merging(["x": half]) { $1 }).multiArrayValue!
+    }
+
+    /// From what `read` gave, the word at `i` of `after`; -1 is the last of `words`.
+    static func seen(_ out: MLMultiArray, _ ask: Ask, at i: Int) -> [Float16] {
+        out.withUnsafeBytes { from in
+            let f = from.bindMemory(to: Float16.self), st = out.strides.map(\.intValue), at = ask.words + i
+            return (0 ..< hidden).map { f[$0 * st[1] + at * st[3]] }
         }
     }
     private static let speeds = (0 ..< 64).map { 1 / pow(Float(10_000), Float($0 * 2) / 128) }
 
     /// How many more words fit behind these.
     static func room(after count: Int) -> Int { words - count }
+}
+
+/// The Neural Engine's work, a piece at a time and in order, beside the work of the thread that asks for it.
+final class Chip: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "Neural Engine", qos: .userInitiated), lock = NSLock()
+    private var seconds = 0.0
+    /// Seconds it has worked so far.
+    var took: Double { lock.withLock { seconds } }
+
+    final class Job<T>: @unchecked Sendable {
+        fileprivate let over = DispatchSemaphore(value: 0)
+        fileprivate var result: Result<T, Error>?
+        func wait() throws -> T { over.wait(); over.signal(); return try result!.get() }
+    }
+
+    func start<T>(_ work: @escaping () throws -> T) -> Job<T> {
+        let job = Job<T>()
+        nonisolated(unsafe) let work = work
+        queue.async { [self] in
+            let t = Date()
+            job.result = Result { try autoreleasepool { try work() } }
+            lock.withLock { seconds -= t.timeIntervalSinceNow }
+            job.over.signal()
+        }
+        return job
+    }
+
+    /// Until all it was asked for is over.
+    func finish() { queue.sync {} }
 }
 
 /// Has iOS make the Neural Engine's files in `folder` ready, if it has not yet. Takes minutes the first time, and nothing after that.

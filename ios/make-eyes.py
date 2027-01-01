@@ -65,6 +65,21 @@ def rms(x, name):
     return mb.mul(x=mb.mul(x=y, y=mb.rsqrt(x=mean)), y=f16(weight(name + ".weight")).reshape(1, -1, 1, 1))
 
 
+def looked(q, k, v, shares, scale, mask=None):
+    """Attention, a head at a time and the looked-at places first: a quarter less time in all than every head at once.
+    q, k, v: heads, numbers a head, 1, places; `shares` heads have a key and a value in common."""
+    heads = q.shape[0]
+    k = mb.mul(x=mb.transpose(x=k, perm=[0, 3, 2, 1]), y=np.float16(scale))
+    q, k, v = mb.split(x=q, num_splits=heads, axis=0), mb.split(x=k, num_splits=heads // shares, axis=0), mb.split(x=v, num_splits=heads // shares, axis=0)
+    dot = lambda a, b: mb.einsum(values=(a, b), equation="nchw,nwhu->nchu")
+
+    def head(i):
+        at = dot(k[i // shares], q[i])
+        return dot(v[i // shares], mb.softmax(x=at if mask is None else mb.add(x=at, y=mask), axis=1))
+
+    return mb.concat(values=[head(i) for i in range(heads)], axis=1)
+
+
 V, T = "model.visual.", "model.language_model."
 SEEING = [("attn.qkv", "qkv"), ("attn.proj", "proj"), ("mlp.gate_proj", "gate_proj"), ("mlp.up_proj", "up_proj"), ("mlp.down_proj", "down_proj")]
 MERGER = ["proj", "gate_proj", "up_proj", "down_proj"]
@@ -84,12 +99,10 @@ def eyes(n, first, last):
             def turned(t):
                 a, b = mb.split(x=t, num_splits=2, axis=1)
                 other = mb.concat(values=[mb.mul(x=b, y=np.float16(-1)), a], axis=1)
-                return mb.reshape(x=mb.add(x=mb.mul(x=t, y=cos), y=mb.mul(x=other, y=sin)), shape=[1, 16, 64, n])
+                return mb.add(x=mb.mul(x=t, y=cos), y=mb.mul(x=other, y=sin))
 
             q, k = turned(rms(q, p + "attn.q_norm")), turned(rms(k, p + "attn.k_norm"))
-            at = mb.softmax(x=mb.mul(x=mb.matmul(x=q, y=k, transpose_x=True), y=np.float16(0.125)), axis=-1)
-            o = mb.matmul(x=mb.reshape(x=v, shape=[1, 16, 64, n]), y=at, transpose_y=True)
-            x = mb.add(x=x, y=layer(mb.reshape(x=o, shape=[1, 1024, 1, n]), p + "attn.proj", fed, f"l{i}_proj"))
+            x = mb.add(x=x, y=layer(looked(q, k, v, 1, 0.125), p + "attn.proj", fed, f"l{i}_proj"))
             h = rms(x, p + "norm2")
             h = mb.mul(x=mb.silu(x=layer(h, p + "mlp.gate_proj", fed, f"l{i}_gate_proj")), y=layer(h, p + "mlp.up_proj", fed, f"l{i}_up_proj"))
             x = mb.add(x=x, y=layer(h, p + "mlp.down_proj", fed, f"l{i}_down_proj"))
@@ -111,29 +124,27 @@ def eyes(n, first, last):
 
 
 def text(n, first, last):
-    """`mask`: words x words, 0 where the first may look at the second and -30000 where not."""
+    """`mask`: words x words, 0 where the second may look at the first and -30000 where not."""
 
     def program(x, cos, sin, mask, **fed):
-        def turned(t):  # 8, heads that share a key, 128, words
-            even, odd = mb.split(x=t, num_splits=2, axis=2)
-            return mb.concat(values=[mb.sub(x=mb.mul(x=even, y=cos), y=mb.mul(x=odd, y=sin)), mb.add(x=mb.mul(x=odd, y=cos), y=mb.mul(x=even, y=sin))], axis=2)
+        def turned(t):  # heads, 128, 1, words
+            even, odd = mb.split(x=t, num_splits=2, axis=1)
+            return mb.concat(values=[mb.sub(x=mb.mul(x=even, y=cos), y=mb.mul(x=odd, y=sin)), mb.add(x=mb.mul(x=odd, y=cos), y=mb.mul(x=even, y=sin))], axis=1)
 
         for i in range(first, last):
             p = f"{T}layers.{i}."
             h = rms(x, p + "input_layernorm")
-            q = turned(mb.reshape(x=layer(h, p + "self_attn.q_proj", fed, f"l{i}_q", 16), shape=[8, 2, 128, n]))
-            k = turned(mb.reshape(x=layer(h, p + "self_attn.k_proj", fed, f"l{i}_k", 8), shape=[8, 1, 128, n]))
-            v = mb.reshape(x=layer(h, p + "self_attn.v_proj", fed, f"l{i}_v"), shape=[8, 1, 128, n])
-            at = mb.mul(x=mb.matmul(x=q, y=mb.concat(values=[k, k], axis=1), transpose_x=True), y=np.float16(128**-0.5))
-            o = mb.matmul(x=mb.concat(values=[v, v], axis=1), y=mb.softmax(x=mb.add(x=at, y=mask), axis=-1), transpose_y=True)
-            o = layer(mb.reshape(x=o, shape=[1, 2048, 1, n]), p + "self_attn.o_proj", fed, f"l{i}_o")
+            q = turned(mb.reshape(x=layer(h, p + "self_attn.q_proj", fed, f"l{i}_q", 16), shape=[16, 128, 1, n]))
+            k = turned(mb.reshape(x=layer(h, p + "self_attn.k_proj", fed, f"l{i}_k", 8), shape=[8, 128, 1, n]))
+            v = mb.reshape(x=layer(h, p + "self_attn.v_proj", fed, f"l{i}_v"), shape=[8, 128, 1, n])
+            o = layer(looked(q, k, v, 2, 128**-0.5, mask), p + "self_attn.o_proj", fed, f"l{i}_o")
             x = mb.add(x=x, y=rms(o, p + "post_self_attn_layernorm"))
             gate, up = mb.split(x=layer(rms(x, p + "post_attention_layernorm"), p + "mlp.gate_up_proj", fed, f"l{i}_gate"), num_splits=2, axis=1)
             x = mb.add(x=x, y=rms(layer(mb.mul(x=mb.silu(x=gate), y=up), p + "mlp.down_proj", fed, f"l{i}_down"), p + "post_mlp_layernorm"))
         return mb.identity(x=x, name="out")
 
     names = {f"l{i}_{short}": f"{T}layers.{i}.{m}" for i in range(first, last) for m, short in WRITING}
-    return model(program, {"x": (1, 1536, 1, n), "cos": (1, 1, 64, n), "sin": (1, 1, 64, n), "mask": (1, 1, n, n)}, names)
+    return model(program, {"x": (1, 1536, 1, n), "cos": (1, 64, 1, n), "sin": (1, 64, 1, n), "mask": (1, n, 1, n)}, names)
 
 
 def model(program, inputs, names):

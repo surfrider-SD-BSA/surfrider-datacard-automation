@@ -69,11 +69,11 @@ if check {
 }
 t = Date()
 let set = try JSONDecoder().decode(Set_.self, from: Data(contentsOf: URL(fileURLWithPath: pics + ".json")))
-try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold, large: CardReader.isLarge(width: set.width, height: set.height))
+try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold, large: ProcessInfo.processInfo.environment["BIG"] == nil && CardReader.isLarge(width: set.width, height: set.height))
 print(String(format: "reader put in in %.2f s", -t.timeIntervalSinceNow))
 most("reader in")
 let bytes = try Data(contentsOf: URL(fileURLWithPath: pics + ".gray"), options: .mappedIfSafe), size = set.width * set.height
-var out: [[String: Any]] = []; t = Date(); let n = min(only, set.keys.count)
+var out: [[String: Any]] = []; t = Date(); let began = t; let n = min(only, set.keys.count)
 if check {
     // Stopped in the middle of a picture, wherever that is, it says so, and reading the picture again gives the same.
     let picture = [UInt8](bytes[0 ..< size]), whole = try reader.read(picture, width: set.width, height: set.height, most: most)
@@ -87,12 +87,16 @@ if check {
     }
 }
 let together = Int(ProcessInfo.processInfo.environment["TOGETHER"] ?? "") ?? 8, which = (0 ..< n).filter { keys?.contains(set.keys[$0]) ?? true }
+var took: [Double] = []   // seconds a picture, a batch at a time
 for start in stride(from: 0, to: which.count, by: together) {
+    let t = Date()
     let part = Array(which[start ..< min(start + together, which.count)])
     let answers = try reader.read(part.map { [UInt8](bytes[$0 * size ..< ($0 + 1) * size]) }, width: set.width, height: set.height, most: most, look: look)
     for (i, a) in zip(part, answers) { out.append(["key": set.keys[i], "text": a.text, "conf": a.sure, "tokens": a.tokens]) }
-    if start / together % max(1, which.count / together / 20) == 0 { print(String(format: "%d of %d, %.0f s", out.count, which.count, -t.timeIntervalSinceNow)) }
+    took.append(-t.timeIntervalSinceNow / Double(part.count))
+    if start / together % max(1, which.count / together / 20) == 0 { print(String(format: "%d of %d, %.0f s", out.count, which.count, -began.timeIntervalSinceNow)) }
 }
 try JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: plain[2]))
 most("reading")
-print("eyes", reader.eyesTook / Double(max(1, out.count))); print(String(format: "done: %.3f s a picture", -t.timeIntervalSinceNow / Double(max(1, out.count))))
+// The first batch is not in the middle one: the model's files are loaded in it, and sometimes made ready anew.
+print(String(format: "done: %.3f s a picture, %.3f in the middle batch", -t.timeIntervalSinceNow / Double(max(1, out.count)), took.sorted()[took.count / 2]))
