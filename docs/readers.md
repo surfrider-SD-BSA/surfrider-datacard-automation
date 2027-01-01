@@ -57,7 +57,7 @@ The readers in `readers/glm` are GLM-OCR plus small add-ons (LoRA) trained on th
 - `read_new.py`, `read_big.py`: read the other two test sets with a trained reader.
 - `phone_rules.py` (with `odd.py`): from what the readers say to the number, and whether a person looks. `src/lib/reader-rules.ts` is the same rules in the app.
 
-Never test a reader on a cleanup it was trained on. `python ios/pack-readers.py` then puts the readers in the app.
+Never test a reader on a cleanup it was trained on. `python ios/pack-readers.py` then puts the readers in the app. `python ios/make-eyes.py` then puts the model in the form the phone's Neural Engine runs; it needs coremltools.
 
 Long trainings run from a job list, one after another: `scripts/queue.mjs` for a Windows PC (`queue-runner.ps1` runs there; `pause`, `go` and `eta` work from the Mac) and `scripts/mac-queue.sh` for a Mac. Which PC is in `.worker/windows.json`, see the top of `scripts/lib/windows.mjs`.
 

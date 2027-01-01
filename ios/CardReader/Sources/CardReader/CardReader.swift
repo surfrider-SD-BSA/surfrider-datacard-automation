@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 import MLX
 import MLXNN
@@ -54,7 +55,9 @@ public final class CardReader {
     let model = CardModel()
     let fixed: Fixed
     private var layers: [String: AddOnLinear] = [:]
-    private let file: URL
+    private let folder: URL
+    /// The Neural Engine does all the layers now; the graphics chip's are not in memory then.
+    private var onEngine = false
     /// The layers whose weights now hold a reader's add-ons (`fold`).
     private var folded: Set<String> = []
     /// Asked before every piece of work for the graphics chip; false makes `use` and `read` throw `ReaderError.stopped`.
@@ -62,15 +65,18 @@ public final class CardReader {
     /// Pieces of work the chip has waiting at most, besides the one it is at. 1 is a fifth faster than 0, where each is
     /// waited for, and takes little more memory; 2 is no faster than 1. The answers are the same.
     public var waiting = 0
+    /// Seconds the Neural Engine has worked so far.
+    public var eyesTook: Double { chip.took }
+    private let chip = Chip()
 
     // Without `withError` a failure in MLX (no memory, or the graphics chip refused) would close the app; with it, it is thrown.
 
-    public init(model folder: URL, fixed file: URL) throws {
+    /// `eyes`: the folder with the files for the Neural Engine. Without it the graphics chip does everything.
+    public init(model folder: URL, fixed file: URL, eyes: URL? = nil) throws {
         Memory.cacheLimit = 256 << 20   // spare memory kept for the next picture, no more than this
         fixed = try JSONDecoder().decode(Fixed.self, from: Data(contentsOf: file))
-        self.file = folder.appendingPathComponent("model.safetensors")
-        let weights = CardModel.named(try loadArrays(url: self.file))
-        try model.update(parameters: ModuleParameters.unflattened(weights), verify: [.all])
+        self.folder = folder
+        if let eyes { model.eyes = Eyes(eyes); onEngine = true }
         var swapped: [(String, Module)] = []
         for (path, module) in model.leafModules().flattened() where !path.hasSuffix("lm_head") {
             guard let linear = module as? Linear else { continue }
@@ -80,20 +86,64 @@ public final class CardReader {
         }
         model.update(modules: ModuleChildren.unflattened(swapped))
         model.train(false)
-        try withError { eval(model) }
+        let weights = try Weights(folder), names = Set(model.parameters().flattened().map { $0.0 })
+        guard names == Set(weights.names) else { throw ReaderError.message("the model's files are not whole") }
+        try put(names.filter { !onEngine || !Self.isLayer($0) }, from: weights)
+    }
+
+    /// Whether the Neural Engine does not take pictures of this size (`use`).
+    public static func isLarge(width: Int, height: Int) -> Bool { Eyes.size(for: width * height / 784) == nil }
+
+    /// Whether the Neural Engine can be shown everything that is written in a picture (`Look.ink`), however large it is.
+    public static func inkFits(_ gray: [UInt8], width: Int, height: Int) -> Bool {
+        let n = squares(gray, width: width, height: height, over: Look.ink.most).count
+        return n < width * height / 784 && Eyes.size(for: n) != nil
+    }
+
+    /// The layers, which one of the two chips has; the rest, 0.4 GB, turns words into numbers and back, and stays.
+    private static func isLayer(_ path: String) -> Bool { path.hasPrefix("vision_tower.") || path.hasPrefix("language_model.model.layers.") }
+
+    /// The model's own weights into their layers, a few at a time: what is read of them is twice as much for a moment.
+    private func put(_ names: Set<String>, from weights: Weights) throws {
+        let all = names.sorted()
+        for start in stride(from: 0, to: all.count, by: 8) {
+            let now = try all[start ..< min(start + 8, all.count)].map { ($0, try weights($0)) }
+            try model.update(parameters: ModuleParameters.unflattened(now), verify: [.noUnusedKeys, .shapeMismatch])
+            try withError { eval(now.map { $0.1 }) }
+        }
+    }
+
+    /// Large pictures are for the graphics chip alone (`Eyes.pieces`). There is not room for the layers of both chips in memory.
+    private func change(toEngine: Bool) throws {
+        guard toEngine != onEngine else { return }
+        let seeing = model.parameters().flattened().filter { Self.isLayer($0.0) }
+        if toEngine {
+            // Zeros that are never made take no memory.
+            model.update(parameters: ModuleParameters.unflattened(seeing.map { ($0.0, MLXArray.zeros($0.1.shape, dtype: $0.1.dtype)) }))
+            for (path, layer) in layers where Self.isLayer(path) { layer.addOn = nil }
+            folded = folded.filter { !Self.isLayer($0) }
+        } else {
+            model.eyes?.letGo()
+            try put(Set(seeing.map { $0.0 }), from: Weights(folder))
+        }
+        onEngine = toEngine
     }
 
     /// Puts a reader's add-ons in, each with its share (an averaged reader is several at once); none: the plain model.
     /// `fold`: they are added into the model's own weights, in full precision and rounded once, and a picture then costs no
     /// more than with the plain model. Takes a second or so, for the model is read from its file again.
-    public func use(_ addOns: [(AddOn, share: Float)], fold: Bool = false) throws {
-        var parts: [String: [(a: MLXArray, b: MLXArray, share: Float)]] = [:]
+    /// `large`: for pictures the Neural Engine does not take.
+    public func use(_ addOns: [(AddOn, share: Float)], fold: Bool = false, large: Bool = false) throws {
+        try change(toEngine: model.eyes != nil && !large)
+        var parts: [String: [(a: MLXArray, b: MLXArray, share: Float)]] = [:], seeing = parts
         for (addOn, share) in addOns {
             for (path, w) in addOn.layers {
+                if onEngine { seeing[path, default: []].append((w.a, w.b, addOn.scale * share)); continue }
                 guard layers[path] != nil else { throw ReaderError.message("no layer \(path)") }
                 parts[path, default: []].append((w.a.T, w.b.T, addOn.scale * share))
             }
         }
+        if onEngine { return try withError { try model.eyes!.use(seeing) } }
         try unfold(except: fold ? Set(parts.keys) : [])
         if fold { return try self.fold(parts) }
         folded = []
@@ -127,11 +177,11 @@ public final class CardReader {
     /// New weights for these layers, made of the model's own, which are read from the file each time: what was added is
     /// never taken off again. A few layers at a time, and the old ones let go first: all at once would be a second model in memory.
     private func renew(_ paths: [String], _ make: (String, MLXArray) -> MLXArray) throws {
-        var own = CardModel.named(try loadArrays(url: file))
+        let own = try Weights(folder)
         for start in stride(from: 0, to: paths.count, by: 4) {
             guard mayGoOn() else { throw ReaderError.stopped }
             let now = Array(paths[start ..< min(start + 4, paths.count)])
-            let made = now.map { make($0, own.removeValue(forKey: $0 + ".weight")!) }
+            let made = try now.map { make($0, try own($0 + ".weight")) }
             for (path, weight) in zip(now, made) { layers[path]!.update(parameters: ModuleParameters.unflattened([("weight", weight)])) }
             try withError { eval(made) }
         }
@@ -163,17 +213,23 @@ public final class CardReader {
         /// miscounted without the paper between them (2 more wrong in 220), but every answer that changed was one the
         /// reader was under 0.98 sure of.
         case unsureAgain
+        /// For large pictures on the Neural Engine, which takes half of one: without the blank paper, a little darker than
+        /// in `noPaper`. Of 398 such pictures the answers were as good as from the whole one where the ink fits
+        /// (`inkFits`, 217 of them), and worse where some of it had to be left out.
+        case ink
 
-        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .noPaper, .unsureAgain: CardReader.blank } }
+        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .noPaper, .unsureAgain: CardReader.blank; case .ink: 6 } }
     }
 
     /// Several pictures of one size. Each is looked at on its own; their answers are written side by side, a word of every
     /// one at a time, which costs little more than one answer.
-    public func read(_ pictures: [[UInt8]], width: Int, height: Int, most: Int = 8, look: Look = .whole) throws -> [Answer] {
+    /// `guesses`: how each answer may begin, in word pieces. The Neural Engine looks at a guess all at once, and only what
+    /// the model itself would have written of it is kept: a wrong guess costs nothing and changes nothing.
+    public func read(_ pictures: [[UInt8]], width: Int, height: Int, most: Int = 8, look: Look = .whole, guesses: [[[Int32]]] = []) throws -> [Answer] {
         guard let prompt = fixed.prompts["\(width)x\(height)"] else { throw ReaderError.message("no question for \(width)x\(height)") }
         do {
-            var all = try readNow(prompt, pictures, width: width, height: height, most: most, look: look)
-            let unsure = look == .unsureAgain ? all.indices.filter { all[$0].sure < Self.sureEnough } : []
+            var all = try readNow(prompt, pictures, width: width, height: height, most: most, look: look, guesses: guesses)
+            let unsure = look == .unsureAgain && !(onEngine && width * height / 784 * 4 <= Eyes.pieces[0]) ? all.indices.filter { all[$0].sure < Self.sureEnough } : []
             if !unsure.isEmpty {
                 for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, look: .whole)) { all[i] = a }
             }
@@ -208,7 +264,22 @@ public final class CardReader {
         return (kept.isEmpty ? Array(all) : kept).map(Int32.init)
     }
 
-    private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, look: Look) throws -> [Answer] {
+    /// The Neural Engine takes pictures of set sizes: the room left over is filled with the least even of the squares left out.
+    private func filled(_ squares: [Int32], _ gray: [UInt8], width: Int, height: Int) -> [Int32] {
+        guard onEngine else { return squares }
+        let all = width * height / 784
+        guard let size = Eyes.size(for: squares.count).map({ $0 / 4 }), size < all else { return (0 ..< all).map(Int32.init) }
+        let has = Set(squares), n = 28, across = width / n
+        let spread = { (k: Int) -> Int in
+            var low = UInt8.max, high = UInt8.min
+            for r in k / across * n ..< k / across * n + n { for v in gray[(r * width + k % across * n) ..< (r * width + k % across * n + n)] { low = min(low, v); high = max(high, v) } }
+            return Int(high) - Int(low)
+        }
+        let others = (0 ..< all).filter { !has.contains(Int32($0)) }.map { (spread($0), -$0) }.sorted(by: >)
+        return (squares + others.prefix(size - squares.count).map { Int32(-$0.1) }).sorted()
+    }
+
+    private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, look: Look, guesses: [[[Int32]]] = []) throws -> [Answer] {
         try withError { failure in
             // The chip is given the next layer while it works on this one, so it never stands still waiting to be asked. Not
             // all of them at once (`waiting`): every layer in hand holds memory.
@@ -220,14 +291,97 @@ public final class CardReader {
                 if inHand.count > self.waiting { eval(inHand.removeFirst()) }
                 try failure.check()
             }
-            let begun = try pictures.map { gray in
-                let b = try model.start(prompt: prompt, pieces: input(gray, width: width, height: height), squares: Self.squares(gray, width: width, height: height, over: look.most),
-                                        gh: height / 14, gw: width / 14, step: step)
+            let gh = height / 14, gw = width / 14, shown = pictures.map { filled(Self.squares($0, width: width, height: height, over: look.most), $0, width: width, height: height) }
+            if onEngine, let eyes = model.eyes {
+                if width * height / 196 <= Eyes.pieces[0] { eyes.only(Eyes.pieces[0]) }
+                let answers = try engineReads(eyes, prompt, pictures, shown: shown, width: width, height: height, most: most, guesses: guesses)
+                try failure.check()
+                return answers
+            }
+            let begun = try pictures.indices.map { i in
+                let seen = try model.vision(input(pictures[i], width: width, height: height), squares: shown[i], gh: gh, gw: gw, step: step)
+                try step([seen])
+                let b = try model.start(prompt: prompt, squares: shown[i], gh: gh, gw: gw, step: step, seen: seen)
                 try step([b.scores] + b.memo.keys.compactMap { $0 } + b.memo.values.compactMap { $0 })
                 return b
             }
             return try answers(begun, most: most, step: step)
         }
+    }
+
+    /// The numbers the model has for 0 to 9, and a word's own numbers as the layers take them.
+    private lazy var digits = (0 ... 9).map { d in fixed.pieces.firstIndex(of: String(format: "%02x", 48 + d))! }
+    private var known: [Int32: [Float16]] = [:]
+    private func own(_ word: Int32) -> [Float16] {
+        if let w = known[word] { return w }
+        let w = model.text.model.embed(MLXArray([word])).asType(.float16).asArray(Float16.self)
+        known[word] = w
+        return w
+    }
+
+    /// A picture on its way through the Neural Engine.
+    private struct Going {
+        let i: Int, squares: Range<Int>, next: Int32
+        var words: [Eyes.Word], tokens: [Int] = [], sure = 0.0
+        /// What is asked now: the words that may come next and where they are in `ask`.
+        var ask: Eyes.Ask, place: [[Int]: Int], job: Chip.Job<(seen: MLMultiArray, out: MLMultiArray)>
+    }
+
+    /// The pictures on the Neural Engine, two under way at once: one is looked at while the other is made ready or its answer written.
+    private func engineReads(_ eyes: Eyes, _ prompt: [Int32], _ pictures: [[UInt8]], shown: [[Int32]], width: Int, height: Int, most: Int, guesses: [[[Int32]]]) throws -> [Answer] {
+        defer { chip.finish() }   // also when it is stopped: nothing may change under the chip's hands
+        let gh = height / 14, gw = width / 14, first = prompt.firstIndex(of: Int32(Sizes().picture))!, count = gh / 2 * (gw / 2)
+        let turns = model.vision.turns(gh: gh, gw: gw)
+        // What may come next, as far as there is room: each digit, then each two, and then what was guessed.
+        func question(_ i: Int, _ words: [Eyes.Word], _ squares: Range<Int>, next: Int32, written: [Int]) throws -> (Eyes.Ask, [[Int]: Int]) {
+            var after: [(word: Eyes.Word, behind: Int)] = [], place: [[Int]: Int] = [[]: -1]
+            for length in 1 ... 2 where Eyes.room(after: words.count + after.count) >= (length == 1 ? 10 : 100) {
+                let p = next + Int32(written.count + length - 1)
+                for before in length == 1 ? [[]] : digits.map({ [$0] }) { for d in digits { place[before + [d]] = after.count; after.append((Eyes.Word(what: own(Int32(d)), place: (p, p, p)), place[before]!)) } }
+            }
+            for guess in i < guesses.count ? guesses[i].map({ $0.map(Int.init) }) : [] where guess.starts(with: written) {
+                let rest = Array(guess[written.count...])
+                for n in rest.indices where place[Array(rest[...n])] == nil && Eyes.room(after: words.count + after.count) > 0 {
+                    let p = next + Int32(written.count + n)
+                    place[Array(rest[...n])] = after.count
+                    after.append((Eyes.Word(what: own(Int32(rest[n])), place: (p, p, p)), place[Array(rest[..<n])]!))
+                }
+            }
+            return (try eyes.ask(words, squares: squares, after: after), place)
+        }
+        func begin(_ i: Int) throws -> Going {
+            guard mayGoOn() else { throw ReaderError.stopped }
+            let squares = shown[i], (places, next) = CardModel.places(before: first, after: prompt.count - first - count, squares: squares, gh: gh, gw: gw)
+            let asked = Array(prompt[..<first]) + squares.map { _ in prompt[first] } + Array(prompt[(first + count)...])
+            let words = zip(asked, places).map { Eyes.Word(what: own($0), place: $1) }, range = first ..< first + squares.count
+            let picture = try eyes.picture(input(pictures[i], width: width, height: height), squares: squares, turns: turns), (ask, place) = try question(i, words, range, next: next, written: [])
+            return Going(i: i, squares: range, next: next, words: words, ask: ask, place: place, job: chip.start { let seen = try eyes.look(picture); return (seen, try eyes.read(seen, ask)) })
+        }
+        var answers = [Answer?](repeating: nil, count: pictures.count), going: [Going] = [], begun = 0
+        while begun < pictures.count || !going.isEmpty {
+            while going.count < 2, begun < pictures.count { going.append(try begin(begun)); begun += 1 }
+            var g = going.removeFirst()
+            let (seen, out) = try g.job.wait()
+            var come: [Int] = []
+            while answers[g.i] == nil, let at = g.place[come] {
+                guard mayGoOn() else { throw ReaderError.stopped }
+                let scores = logSoftmax(model.text.scores(MLXArray(Eyes.seen(out, g.ask, at: at), [1, 1, Sizes().hidden]).asType(model.text.model.embed.weight.dtype)).asType(.float32), axis: -1), best = argMax(scores, axis: -1)
+                let value = takeAlong(scores, best.expandedDimensions(axis: 1), axis: 1)
+                eval(best, value)
+                let token = Int(best.asArray(Int32.self)[0])
+                g.sure += Double(value.asArray(Float.self)[0])
+                g.tokens.append(token); come.append(token)
+                if fixed.ends.contains(token) || g.tokens.count >= most { answers[g.i] = Answer(text: words(g.tokens), tokens: g.tokens, sure: exp(g.sure)) }
+            }
+            eyes.done(g.ask)
+            guard answers[g.i] == nil else { continue }
+            g.words += come.enumerated().map { let p = g.next + Int32(g.tokens.count - come.count + $0); return Eyes.Word(what: own(Int32($1)), place: (p, p, p)) }
+            guard mayGoOn() else { throw ReaderError.stopped }
+            let (ask, place) = try question(g.i, g.words, g.squares, next: g.next, written: g.tokens)
+            (g.ask, g.place, g.job) = (ask, place, chip.start { (seen, try eyes.read(seen, ask)) })
+            going.append(g)
+        }
+        return answers.map { $0! }
     }
 
     /// Writes the answers out, a word of each at a time, until all are done.

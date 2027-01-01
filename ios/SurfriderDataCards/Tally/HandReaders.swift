@@ -7,7 +7,7 @@
 //  boxes a person looks at, is decided there too (src/lib/reader-rules.ts):
 //  both are held to the test code the readers were scored with.
 //
-//  The files (2.8 GB) are not in git. ios/pack-readers.py puts them in
+//  The files (1.8 GB) are not in git. ios/pack-readers.py puts them in
 //  readers/glm; without them, or on a phone without the memory, the app reads
 //  as it did before.
 //
@@ -28,6 +28,8 @@ enum HandReaders {
         var most = 8
         /// How much of the picture it is shown. The checks are not asked again where they are unsure: their answers are read for what they hint at, sure or not.
         var look = CardReader.Look.unsureAgain
+        /// For the graphics chip, whatever the Neural Engine could do.
+        var onGraphics = false
     }
 
     /// The first reads every box, the second every one but the surely empty. Where they agree and are both very sure, no other reader is needed.
@@ -41,8 +43,10 @@ enum HandReaders {
         Pass(reader: "marks", picture: "tallies", addOns: ["marks": 1], look: .whole),
         Pass(reader: "hard", picture: "row", addOns: ["hard": 1], look: .whole),
         Pass(reader: "soup", picture: "row", addOns: ["full": 0.5, "hard": 0.5], look: .whole),
-        Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .whole),
     ]
+    /// One more of those. Its pictures are too large for the Neural Engine, but without the blank paper most of them fit;
+    /// what does not is for the graphics chip, which needs the memory the engine's files are in and so comes last of all.
+    static let large = Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .ink), larger = Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .noFiller, onGraphics: true)
     /// Paper is never left out of the copies: "Foam balls 10+" lost its "+" without it.
     /// The tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
     /// Which boxes each is for: `checksFor` in src/lib/reader-rules.ts.
@@ -56,6 +60,74 @@ enum HandReaders {
     static let worthFolding = 16
 
     static let folder = Bundle.main.url(forResource: "readers", withExtension: nil)?.appendingPathComponent("glm")
+
+    /// The files for the Neural Engine, where the app has them and iOS can use them; without them the graphics chip does everything, and the phone gets hot.
+    private static var eyes: URL? {
+        guard #available(iOS 18, *), let folder, FileManager.default.fileExists(atPath: folder.appendingPathComponent("eyes-a.mlmodelc").path) else { return nil }
+        return folder
+    }
+
+    #if !targetEnvironment(simulator)
+    /// Those files, once iOS has made them ready for its chip. That takes minutes, but only the first time after the app was
+    /// installed or updated, so it is begun when the app opens (CleanupApp) and not when somebody waits for a scan.
+    static let engine = Task<URL?, Never>.detached(priority: .utility) {
+        guard available, let eyes else { return nil }
+        let wasReady = tidy()
+        // It takes about 2 GB of the phone. A full one is left alone, and the graphics chip does the reading.
+        let free = { (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0 }, room = free()
+        #if READER_TIMING
+        let roomNeeded = ProcessInfo.processInfo.environment["ROOM"].flatMap { Int64($0) } ?? Self.roomNeeded
+        #endif
+        guard wasReady || room > roomNeeded else { noEngine = "\(room / 1_000_000) MB free is too little to get it ready"; return nil }
+        do {
+            try makeEyesReady(eyes) { step, seconds in
+                #if READER_TIMING
+                Task { @MainActor in ReaderTiming.note("  \(step) in \(String(format: "%.1f", seconds)) s, heat \(ProcessInfo.processInfo.thermalState.rawValue), on screen \(UIApplication.shared.applicationState == .active)") }
+                #endif
+                // iOS clears this away when the phone is full, and then all of it is made again: not until nothing is left.
+                if seconds > 2, free() < roomLeft { throw ReaderError.message("the phone is too full to get it ready") }
+            }
+            UserDefaults.standard.set(Bundle.main.bundlePath, forKey: readyKey)
+            return eyes
+        } catch {
+            noEngine = "\(error)"
+            #if READER_TIMING
+            Task { @MainActor in ReaderTiming.note("  setup failed: \(error)") }
+            #endif
+            UserDefaults.standard.removeObject(forKey: readyKey)
+            _ = tidy()
+            return nil
+        }
+    }
+    /// Why the Neural Engine is not used, if it is not.
+    nonisolated(unsafe) private(set) static var noEngine: String?
+    private static let roomNeeded: Int64 = 3_000_000_000, roomLeft: Int64 = 1_000_000_000, readyKey = "readersReadyFor"
+
+    /// What iOS makes of the files is kept among the app's caches, over a gigabyte. It does not clear away what an app closed in the
+    /// middle of it leaves there, as much again each time, nor what was made for the app before an update. Called before
+    /// any of it is in use. Says whether this very app has made its files ready before.
+    private static func tidy() -> Bool {
+        let files = FileManager.default, made = URL.cachesDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "").appendingPathComponent("com.apple.e5rt.e5bundlecache")
+        guard UserDefaults.standard.string(forKey: readyKey) == Bundle.main.bundlePath else {
+            // An update is put in a new place, and the files' old copies are never looked at again.
+            if UserDefaults.standard.string(forKey: startedKey) != Bundle.main.bundlePath { try? files.removeItem(at: made) } else { clear(made) }
+            UserDefaults.standard.set(Bundle.main.bundlePath, forKey: startedKey)
+            return false
+        }
+        clear(made)
+        return true
+    }
+    private static let startedKey = "readersStartedFor"
+
+    /// Half-made copies are named so, with the number of the process that was at it.
+    private static func clear(_ made: URL) {
+        guard let all = FileManager.default.enumerator(at: made, includingPropertiesForKeys: nil) else { return }
+        for case let file as URL in all where file.lastPathComponent.contains(".tmp.") {
+            all.skipDescendants()
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+    #endif
 
     /// The most memory a reading was seen to take on an iPhone 16, 3.45 GB, and some to spare.
     private static let memoryNeeded = 3_700_000_000
@@ -82,37 +154,52 @@ actor HandReader {
 
     #if targetEnvironment(simulator)
     private var asked = 0
-    init() throws {}
+    init(engine: URL?) throws {}
+    let eyesTook = 0.0, trouble: String? = nil
     private var folded = false
     func use(_ pass: HandReaders.Pass, for boxes: Int) throws { folded = boxes >= HandReaders.worthFolding }
 
-    func read(_ pass: HandReaders.Pass, gray: Data, width: Int, height: Int) async throws -> [Answer] {
+    private func read(_ pass: HandReaders.Pass, _ pictures: [[UInt8]], width: Int, height: Int, guesses: [[[Int32]]]) async throws -> [Answer]? {
         struct Reply: Decodable { let text: String, conf: Double }
         guard let folder = HandReaders.standIn else { throw EngineError.failed("no stand-in for the readers") }
         asked += 1
         let name = folder.appendingPathComponent("ask-\(ProcessInfo.processInfo.processIdentifier)-\(asked)"), reply = name.appendingPathExtension("reply")
-        try gray.write(to: name.appendingPathExtension("gray"))
-        let ask: [String: Any] = ["width": width, "height": height, "most": pass.most, "addOns": pass.addOns, "fold": folded, "look": pass.look.rawValue]
+        try Data(pictures.joined()).write(to: name.appendingPathExtension("gray"))
+        let ask: [String: Any] = ["width": width, "height": height, "most": pass.most, "addOns": pass.addOns, "fold": folded, "look": pass.look.rawValue, "large": pass.onGraphics, "guesses": guesses]
         try JSONSerialization.data(withJSONObject: ask).write(to: name.appendingPathExtension("json"), options: .atomic)
         while !FileManager.default.fileExists(atPath: reply.path) { try await Task.sleep(nanoseconds: 20_000_000) }
         defer { try? FileManager.default.removeItem(at: reply) }
         return try JSONDecoder().decode([Reply].self, from: Data(contentsOf: reply)).map { Answer(text: $0.text, sure: $0.conf) }
     }
     #else
-    private let reader: CardReader
+    private var reader: CardReader
     private let folder: URL
+    private var engine: URL?
+    /// Why the Neural Engine was given up, if it was.
+    private(set) var trouble: String?
+    private var inUse: (pass: HandReaders.Pass, boxes: Int)?
+    /// Seconds the Neural Engine has worked.
+    var eyesTook: Double { reader.eyesTook }
 
-    init() throws {
+    /// `engine`: the files for the Neural Engine (`HandReaders.engine`).
+    init(engine: URL?) throws {
         guard let folder = HandReaders.folder else { throw EngineError.failed("the readers are not in the app") }
         self.folder = folder
-        reader = try CardReader(model: folder, fixed: folder.appendingPathComponent("fixed.json"))
+        self.engine = engine
+        reader = try Self.reader(folder, engine)
+    }
+
+    private static func reader(_ folder: URL, _ engine: URL?) throws -> CardReader {
+        let reader = try CardReader(model: folder, fixed: folder.appendingPathComponent("fixed.json"), eyes: engine)
         reader.waiting = 1
         reader.mayGoOn = { OnScreen.now.here }
+        return reader
     }
 
     func use(_ pass: HandReaders.Pass, for boxes: Int) async throws {
+        inUse = (pass, boxes)
         try await onScreen {
-            try reader.use(pass.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: folder.appendingPathComponent($0.key), half: true), share: $0.value) }, fold: boxes >= HandReaders.worthFolding)
+            try reader.use(pass.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: folder.appendingPathComponent($0.key), half: true), share: $0.value) }, fold: boxes >= HandReaders.worthFolding, large: pass.onGraphics)
         }
     }
 
@@ -132,11 +219,34 @@ actor HandReader {
         }
     }
 
-    func read(_ pass: HandReaders.Pass, gray: Data, width: Int, height: Int) async throws -> [Answer] {
-        let pictures = stride(from: 0, to: gray.count, by: width * height).map { [UInt8](gray[$0 ..< $0 + width * height]) }
-        return try await onScreen { try reader.read(pictures, width: width, height: height, most: pass.most, look: pass.look) }.map { Answer(text: $0.text, sure: $0.sure) }
+    private func read(_ pass: HandReaders.Pass, _ pictures: [[UInt8]], width: Int, height: Int, guesses: [[[Int32]]]) async throws -> [Answer]? {
+        func answers() async throws -> [Answer]? {
+            if pass.look == .ink, engine == nil { return nil }   // the graphics chip is shown more of them (`larger`)
+            return try await onScreen { try reader.read(pictures, width: width, height: height, most: pass.most, look: pass.look, guesses: guesses) }.map { Answer(text: $0.text, sure: $0.sure) }
+        }
+        do { return try await answers() } catch {
+            // Should the Neural Engine fail, the graphics chip reads the rest: slower, and the same answers.
+            guard engine != nil, let inUse else { throw error }
+            trouble = "\(error)"
+            engine = nil
+            reader = try Self.reader(folder, nil)
+            try await use(inUse.pass, for: inUse.boxes)
+            return try await answers()
+        }
     }
     #endif
+
+    /// No answer for the pictures that are left to the graphics chip. `rows`: the card's row each is of.
+    func read(_ pass: HandReaders.Pass, gray: Data, width: Int, height: Int, rows: [Int]) async throws -> [Answer?] {
+        let pictures = stride(from: 0, to: gray.count, by: width * height).map { [UInt8](gray[$0 ..< $0 + width * height]) }
+        let here = pictures.indices.filter { pass.look != .ink || CardReader.inkFits(pictures[$0], width: width, height: height) }
+        guard !here.isEmpty else { return pictures.map { _ in nil } }
+        let guesses = pass.reader == HandReaders.copyRow.reader ? here.map { Labels.spelled[rows[$0]] ?? [] } : []
+        guard let answers = try await read(pass, here.map { pictures[$0] }, width: width, height: height, guesses: guesses) else { return pictures.map { _ in nil } }
+        var all = [Answer?](repeating: nil, count: pictures.count)
+        for (i, a) in zip(here, answers) { all[i] = a }
+        return all
+    }
 }
 
 /// Whether the app is on the screen, for work that has to stop while it is not.
@@ -172,9 +282,14 @@ final class OnScreen {
         }
     }
 
+    /// Seconds waited so far.
+    private(set) var waited = 0.0
+
     func wait() async {
         guard !Self.now.here else { return }
+        let t = Date()
         await withCheckedContinuation { waiting.append($0) }
+        waited -= t.timeIntervalSinceNow
     }
 }
 
@@ -205,17 +320,26 @@ extension Engine {
         UIApplication.shared.isIdleTimerDisabled = true
         defer { UIApplication.shared.isIdleTimerDisabled = false }
 
-        let began = Date()
+        let began = Date(), waited = OnScreen.shared.waited, left = OnScreen.now.left
         var timed: [String] = []
         defer { Self.handTimes = timed }
         await OnScreen.shared.wait()
-        let reader = try await Task.detached(priority: .userInitiated) { try HandReader() }.value
+        #if targetEnvironment(simulator)
+        let engine: URL? = nil, noEngine: String? = nil
+        #else
+        readersProgress(0, of: 1, stage: "ready")
+        let engine = await HandReaders.engine.value, noEngine = HandReaders.noEngine
+        #endif
+        let reader = try await Task.detached(priority: .userInitiated) { try HandReader(engine: engine) }.value
         // Work done and to do, in readings. How many boxes need the other readers and the checks is not known at first: usually one in ten, and as much again as one reader on every box.
         var done = 0, second = all.boxes.count, third = all.boxes.count / 10, others = all.boxes.count / 20, checks = all.boxes.count
-        func run(_ passes: [HandReaders.Pass], over boxes: [[Int]]) async throws {
-            guard !boxes.isEmpty else { return }
+        /// Gives back the boxes that were left unread.
+        @discardableResult func run(_ passes: [HandReaders.Pass], over boxes: [[Int]]) async throws -> [[Int]] {
+            guard !boxes.isEmpty else { return [] }
+            var unread: [[Int]] = []
             for pass in passes {
                 var t = Date(), pictured = 0.0, reading = 0.0
+                let eyesBefore = await reader.eyesTook
                 func lap() -> Double { defer { t = Date() }; return -t.timeIntervalSinceNow }
                 try await reader.use(pass, for: boxes.count)
                 let ready = lap()
@@ -229,15 +353,17 @@ extension Engine {
                     pictured += lap()
                     if i + 1 < parts.count { coming = Task { try await pictures(parts[i + 1]) } }
                     guard let gray = Data(base64Encoded: made.gray), gray.count == made.width * made.height * part.count else { throw EngineError.failed("the boxes' pictures did not arrive whole") }
-                    let answers = try await reader.read(pass, gray: gray, width: made.width, height: made.height)
+                    let answers = try await reader.read(pass, gray: gray, width: made.width, height: made.height, rows: part.map { $0[1] })
                     reading += lap()
-                    let reads: [[Any]] = zip(part, answers).map { [$0[0], $0[1], $1.text, $1.sure] }
+                    let reads: [[Any]] = zip(part, answers).compactMap { box, a in a.map { [box[0], box[1], $0.text, $0.sure] } }
+                    unread += zip(part, answers).filter { $0.1 == nil }.map { $0.0 }
                     let _: EngineAck = try await call("handReads", params: ["reader": pass.reader, "reads": reads] as [String: Any])
-                    done += part.count
-                    readersProgress(done, of: all.boxes.count + second + third + others * HandReaders.rest.count + checks, stage: "hand")
+                    done += reads.count
+                    readersProgress(done, of: all.boxes.count + second + third + others * (HandReaders.rest.count + 1) + checks, stage: "hand")
                 }
-                timed.append(String(format: "%@: %d boxes, ready %.1f s, waiting for pictures %.1f s, reading %.1f s", pass.reader, boxes.count, ready, pictured, reading))
+                timed.append(String(format: "%@: %d boxes, %d left, ready %.1f s, waiting for pictures %.1f s, reading %.1f s, of which the Neural Engine %.1f s", pass.reader, boxes.count, unread.count, ready, pictured, reading, await reader.eyesTook - eyesBefore))
             }
+            return unread
         }
         try await run([HandReaders.first], over: all.boxes)
         let asked: HandBoxes = try await call("handSecond", params: [String: String]())
@@ -254,6 +380,8 @@ extension Engine {
         try await run(HandReaders.rest, over: open.boxes)   // the first of them is the reader that counted the tallies
         try await run([HandReaders.copy], over: unsettled.copy)
         try await run([HandReaders.copyRow], over: unsettled.rowCopy)
+        try await run([HandReaders.larger], over: run([HandReaders.large], over: open.boxes))
+        timed.append(String(format: "off the screen %d times, %.0f s; %@", OnScreen.now.left - left, OnScreen.shared.waited - waited, await reader.trouble.map { "Neural Engine given up: " + $0 } ?? noEngine.map { "no Neural Engine: " + $0 } ?? "no trouble"))
         #if DEBUG
         // What every reader said about every box, for checking the app against the tests.
         let finished: HandCards = try await call("handFinish", params: ["detail": true])
@@ -281,7 +409,7 @@ enum ReaderTiming {
     private static let folder = URL.documentsDirectory.appendingPathComponent("timing"), out = folder.appendingPathComponent("out")
     @MainActor private static var log = ""
 
-    @MainActor private static func note(_ s: String) {
+    @MainActor static func note(_ s: String) {
         print("timing:", s); log += s + "\n"
         try? log.write(to: out.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
     }
@@ -291,9 +419,11 @@ enum ReaderTiming {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         UIApplication.shared.isIdleTimerDisabled = true
         let gb = { (n: Int) in String(format: "%.2f GB", Double(n) / 1e9) }
-        note("\(what): memory the app may still take \(gb(os_proc_available_memory())), heat \(ProcessInfo.processInfo.thermalState.rawValue), low power \(ProcessInfo.processInfo.isLowPowerModeEnabled)")
+        note("\(what): memory the app may still take \(gb(os_proc_available_memory())), heat \(ProcessInfo.processInfo.thermalState.rawValue), low power \(ProcessInfo.processInfo.isLowPowerModeEnabled), room on the phone \(gb(Int((try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? 0)))")
         do {
-            if what == "scan" {
+            if what == "awake" {
+                // Only keeps the screen on, between tests: a locked phone cannot be tested.
+            } else if what == "scan" {
                 let pdf = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.pathExtension == "pdf" }!
                 let began = Date()
                 var told = ""
@@ -312,6 +442,7 @@ enum ReaderTiming {
             }
             note("finished")
         } catch { note("FAILED: \(error)") }
+        UIApplication.shared.isIdleTimerDisabled = true   // a scan gives it back when it is done
     }
 
     private static func pictures() async throws {

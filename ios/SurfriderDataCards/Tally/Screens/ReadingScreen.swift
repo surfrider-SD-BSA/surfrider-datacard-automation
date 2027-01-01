@@ -171,6 +171,7 @@ struct ReadingScreen: View {
         case "tally", "middle": return 0.97 + 0.03 * p.fraction
         case "writeins": return 0.99
         case "opening": return 0
+        case "ready": return 0.1
         // With the handwriting readers, the pages are the short part.
         default: return (HandReaders.available ? 0.1 : 0.85) * min(1, p.fraction)
         }
@@ -182,6 +183,9 @@ struct ReadingScreen: View {
         let p = engine.progress
         if p.stage == "hand" {
             return "Reading the handwriting: \(Int(100 * p.fraction))% done. Keep the app open."
+        }
+        if p.stage == "ready" {
+            return "Getting the readers ready. The first time after an update this takes a few minutes. Keep the app open."
         }
         if p.stage == "readers", let done = p.pageNumber, let total = p.total {
             return "Reading the handwriting: box \(done) of \(total)."
@@ -214,7 +218,7 @@ struct ReadingScreen: View {
         let scan = model.scan
         let aligned = scan.map { $0.pages.filter(\.trusted).count }
         // While the readers run, the engine's count is boxes, not pages.
-        let readers = ["hand", "readers", "tally", "middle", "writeins"].contains(engine.progress.stage)
+        let readers = ["ready", "hand", "readers", "tally", "middle", "writeins"].contains(engine.progress.stage)
         let total = scan?.pageCount ?? (readers ? nil : engine.progress.total) ?? 0
         let cells = model.allCells.count
 
