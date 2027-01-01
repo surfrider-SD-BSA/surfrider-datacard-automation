@@ -1,5 +1,5 @@
 //
-//  The handwriting readers: one model (GLM-OCR) with nine small add-ons
+//  The handwriting readers: one model (GLM-OCR) with ten small add-ons
 //  trained on the chapter's cards, run on the phone with MLX (ios/CardReader).
 //
 //  Swift only runs them. Which picture each one looks at is made by the engine
@@ -34,6 +34,8 @@ enum HandReaders {
 
     /// The first reads every box, the second every one but the surely empty. Where they agree and are both very sure, no other reader is needed.
     static let first = Pass(reader: "clean2", picture: "row", addOns: ["clean": 0.5, "crowdf": 0.5]), second = Pass(reader: "count", picture: "tallies", addOns: ["count": 1])
+    /// Taught on light pencil: looks once more at such boxes, except the surely empty. It changes no number, only whether a person is asked (`askAgain` in src/lib/reader-rules.ts).
+    static let again = Pass(reader: "again", picture: "row", addOns: ["newrows": 0.5, "crowdf": 0.5])
     /// Reads the boxes those two do not settle, about one in six.
     static let third = Pass(reader: "full", picture: "row", addOns: ["full": 1])
     /// These read the ones the third does not agree on either, or not surely. They see the whole picture at once: most of these they would have to see again.
@@ -63,6 +65,16 @@ enum HandReaders {
     static let worthFolding = 16
 
     static let folder = Bundle.main.url(forResource: "readers", withExtension: nil)?.appendingPathComponent("glm")
+
+    /// Whether the app has the add-ons of a pass. Files packed before 1 January 2027 have none for `again`, and a scan does without it.
+    static func has(_ pass: Pass) -> Bool {
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        guard let folder else { return false }
+        return pass.addOns.keys.allSatisfy { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        #endif
+    }
 
     /// The files for the Neural Engine, where the app has them and iOS can use them; without them the graphics chip does everything, and the phone gets hot.
     private static var eyes: URL? {
@@ -337,7 +349,7 @@ extension Engine {
         #endif
         let reader = try await Task.detached(priority: .userInitiated) { try HandReader(engine: engine) }.value
         // Work done and to do, in readings. How many boxes need the other readers and the checks is not known at first: usually one in ten, and as much again as one reader on every box.
-        var done = 0, second = all.boxes.count, third = all.boxes.count / 10, others = all.boxes.count / 20, checks = all.boxes.count
+        var done = 0, second = all.boxes.count, again = all.boxes.count / 6, third = all.boxes.count / 10, others = all.boxes.count / 20, checks = all.boxes.count
         /// Gives back the boxes that were left unread.
         @discardableResult func run(_ passes: [HandReaders.Pass], over boxes: [[Int]]) async throws -> [[Int]] {
             guard !boxes.isEmpty else { return [] }
@@ -364,7 +376,7 @@ extension Engine {
                     unread += zip(part, answers).filter { $0.1 == nil }.map { $0.0 }
                     let _: EngineAck = try await call("handReads", params: ["reader": pass.reader, "reads": reads] as [String: Any])
                     done += reads.count
-                    readersProgress(done, of: all.boxes.count + second + third + others * (HandReaders.rest.count + 1) + checks, stage: "hand")
+                    readersProgress(done, of: all.boxes.count + second + again + third + others * (HandReaders.rest.count + 1) + checks, stage: "hand")
                 }
                 timed.append(String(format: "%@: %d boxes, %d left, ready %.1f s, waiting for pictures %.1f s, reading %.1f s, of which the Neural Engine %.1f s", pass.reader, boxes.count, unread.count, ready, pictured, reading, await reader.eyesTook - eyesBefore))
             }
@@ -374,6 +386,10 @@ extension Engine {
         let asked: HandBoxes = try await call("handSecond", params: [String: String]())
         second = asked.boxes.count
         try await run([HandReaders.second], over: asked.boxes)
+        let light: HandBoxes = try await call("handAgain", params: [String: String]())
+        let more = HandReaders.has(HandReaders.again) ? light.boxes : []
+        again = more.count
+        try await run([HandReaders.again], over: more)
         let unsettled: HandUnsettled = try await call("handUnsettled", params: [String: String]())
         third = unsettled.boxes.count
         others = third / 2

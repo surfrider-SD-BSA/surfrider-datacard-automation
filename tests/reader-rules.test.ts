@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agreed, answer, askLast, askSecond, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+import { agreed, answer, askAgain, askLast, askSecond, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
 
 const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks"];
 let row = 0;
@@ -173,6 +173,25 @@ describe("what a person looks at", () => {
     expect(why(box(10, 0.999, { count: [210, 0.985] }, { copy: "110" }))).toBe("readers disagree"); // "~10"
     expect(why(box(10, 0.999, { count: [210, 0.6] }, { copy: "110" }))).toBe(null);
     expect(why(box(10, 0.999, { count: [110, 0.985] }, { copy: "110" }))).toBe(null);
+  });
+
+  it("has light pencil looked at once more, except where there is surely nothing", () => {
+    const b = (clean2: Reading, rest: Partial<ReadBox> = {}): ReadBox => ({ ...box(0, 0.9), reads: { clean2, count: clean2 }, faint: true, ...rest });
+    expect([b([0, 0.997]), b([0, 0.998]), b([3, 0.999])].map(askAgain)).toEqual([true, false, true]);
+    expect([b([3, 0.9], { faint: false }), b([1, 0.9], { slash: true })].map(askAgain)).toEqual([false, false]);
+  });
+
+  it("asks a person where that second look does not believe the number, and not where it settles a disagreement", () => {
+    const b = (clean2: Reading, count: Reading, again?: Reading, rest: Partial<ReadBox> = {}): ReadBox =>
+      ({ ...box(0, 0.9), copy: "", reads: { clean2, count, ...(again ? { again } : {}) }, faint: true, ...rest });
+    expect(readCleanup([b([0, 0.99], [0, 0.99], [1, 0.9])])[0]).toMatchObject({ value: 0, why: "readers disagree" }); // the number stays
+    expect(why(b([4, 0.999], [4, 0.999], [4, 0.4]))).toBe("readers disagree");
+    expect(why(b([0, 0.99], [0, 0.99], [0, 0.9]))).toBe(null);
+    expect(why(b([4, 0.9], [5, 0.9]))).toBe("readers disagree"); // not asked: as before
+    expect([0.98, 0.99].map((sure) => why(b([4, 0.9], [5, 0.9], [4, sure])))).toEqual(["readers disagree", null]);
+    expect(why(b([4, 0.9], [5, 0.9], [5, 0.999]))).toBe("readers disagree");
+    expect(why(b([1, 0.999], [1, 0.999], [2, 0.99], { slash: true }))).toBe(null); // "/" in every empty row: nothing there
+    expect(why(b([4, 0.9], [5, 0.9], [4, 0.999], { copy: "3+1" }))).toBe("sum or note"); // a sum is always shown
   });
 
   it("sees one number written over two rows", () => {
