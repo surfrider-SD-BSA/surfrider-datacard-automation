@@ -28,6 +28,9 @@ struct CleanupApp: App {
                 // nothing here is ever covered by a keyboard. The event form on
                 // screen 2 raises one, and scrolls itself.
                 .ignoresSafeArea(.keyboard, edges: .bottom)
+                #if !targetEnvironment(simulator)
+                .task { _ = HandReaders.engine }   // begins with the first look at it
+                #endif
         }
     }
 }

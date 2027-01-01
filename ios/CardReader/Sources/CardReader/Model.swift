@@ -244,15 +244,22 @@ final class TextHalf: Module {
 
     /// The scores of each answer's next word. `places`: each word's place in time, down and across (3 x answers x words).
     func callAsFunction(_ x: MLXArray, places: MLXArray, mask: MLXArray? = nil, memo: Memo, step: Step) throws -> MLXArray {
-        let speeds = 1.0 / pow(s.theta, MLXArray(stride(from: 0, to: s.headDim, by: 2)).asType(.int64).asType(.float32) / Float(s.headDim))
-        let turns = places.asType(.float32).expandedDimensions(axis: 3) * speeds   // 3, answers, words, 64
-        let parts = split(turns, indices: s.split, axis: -1)
-        let turn = concatenated(parts.enumerated().map { i, p in p[i % 3] }, axis: -1)
+        let turn = Self.turns(places)
         let twice = { (m: MLXArray) in repeated(m, count: 2, axis: -1).asType(x.dtype).expandedDimensions(axis: 1) }
         let c = twice(MLX.cos(turn)), sn = twice(MLX.sin(turn))
         var h = x
         for (i, layer) in model.layers.enumerated() { h = layer(h, cos: c, sin: sn, mask: mask, memo: memo, layer: i); if x.dim(1) > 1 { try step([h]) } }
-        return head(model.norm(h[0..., (h.dim(1) - 1)..., 0...]))[0..., 0]
+        return scores(h[0..., (h.dim(1) - 1)..., 0...])
+    }
+
+    func scores(_ last: MLXArray) -> MLXArray { head(model.norm(last))[0..., 0] }
+
+    /// How far each word is turned for its place: answers x words x 64.
+    static func turns(_ places: MLXArray) -> MLXArray {
+        let speeds = 1.0 / pow(s.theta, MLXArray(stride(from: 0, to: s.headDim, by: 2)).asType(.int64).asType(.float32) / Float(s.headDim))
+        let turns = places.asType(.float32).expandedDimensions(axis: 3) * speeds   // 3, answers, words, 64
+        let parts = split(turns, indices: s.split, axis: -1)
+        return concatenated(parts.enumerated().map { i, p in p[i % 3] }, axis: -1)
     }
 }
 
@@ -266,15 +273,19 @@ final class CardModel: Module {
     static func named(_ weights: [String: MLXArray]) -> [String: MLXArray] {
         var out: [String: MLXArray] = [:]
         for (key, value) in weights where !key.contains("language_model.layers.\(s.layers).") {
-            var k = key, v = value
-            if k.hasPrefix("model.visual.") { k = "vision_tower." + k.dropFirst("model.visual.".count) }
-            else if k.hasPrefix("model.language_model.") { k = "language_model.model." + k.dropFirst("model.language_model.".count) }
-            else if k == "lm_head.weight" { k = "language_model.lm_head.weight" }
+            let k = named(key)
+            var v = value
             if k == "vision_tower.patch_embed.proj.weight", v.dim(1) == 3 { v = v.transposed(0, 2, 3, 4, 1) }
             if k == "vision_tower.downsample.weight", v.dim(1) == s.vHidden { v = v.transposed(0, 2, 3, 1) }
             out[k] = v
         }
         return out
+    }
+
+    static func named(_ k: String) -> String {
+        if k.hasPrefix("model.visual.") { return "vision_tower." + k.dropFirst("model.visual.".count) }
+        if k.hasPrefix("model.language_model.") { return "language_model.model." + k.dropFirst("model.language_model.".count) }
+        return k == "lm_head.weight" ? "language_model.lm_head.weight" : k
     }
 
     /// The scores of the first word of the answer, and the place the next one goes.
@@ -283,13 +294,19 @@ final class CardModel: Module {
         let first = prompt.firstIndex(of: Int32(s.picture))!, count = gh / 2 * (gw / 2)
         let words = text.model.embed(MLXArray(prompt, [1, prompt.count]))
         let x = concatenated([words[0..., ..<first, 0...], seen.asType(words.dtype).expandedDimensions(axis: 0), words[0..., (first + count)..., 0...]], axis: 1)
-        var t: [Int32] = [], d: [Int32] = [], a: [Int32] = [], next = Int32(0)
-        let word = { (n: Int) in for _ in 0 ..< n { t.append(next); d.append(next); a.append(next); next += 1 } }
+        let (places, next) = Self.places(before: first, after: prompt.count - first - count, squares: squares, gh: gh, gw: gw)
+        return Begun(scores: try text(x, places: MLXArray(places.map { $0.0 } + places.map { $0.1 } + places.map { $0.2 }, [3, 1, places.count]), memo: memo, step: step)[0], place: next, memo: memo)
+    }
+
+    /// Where each word of the question and the picture is in time, down and across, and where the answer begins.
+    static func places(before first: Int, after: Int, squares: [Int32], gh: Int, gw: Int) -> ([(Int32, Int32, Int32)], next: Int32) {
+        var all: [(Int32, Int32, Int32)] = [], next = Int32(0)
+        let word = { (n: Int) in for _ in 0 ..< n { all.append((next, next, next)); next += 1 } }
         word(first)
-        for k in squares { t.append(next); d.append(next + k / Int32(gw / 2)); a.append(next + k % Int32(gw / 2)) }   // each where it was
+        for k in squares { all.append((next, next + k / Int32(gw / 2), next + k % Int32(gw / 2))) }   // each where it was
         next += Int32(max(gh, gw) / 2)
-        word(prompt.count - first - count)
-        return Begun(scores: try text(x, places: MLXArray(t + d + a, [3, 1, t.count]), memo: memo, step: step)[0], place: next, memo: memo)
+        word(after)
+        return (all, next)
     }
 
     /// One more word for each answer.

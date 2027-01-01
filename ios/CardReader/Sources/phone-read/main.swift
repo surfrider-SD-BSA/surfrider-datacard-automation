@@ -28,17 +28,17 @@ if plain.first == "--serve" {
     let folder = URL(fileURLWithPath: plain[1]), readers = URL(fileURLWithPath: plain[2]), files = FileManager.default
     let reader = try CardReader(model: readers, fixed: readers.appendingPathComponent("fixed.json"), eyes: eyes)
     reader.waiting = waiting
-    var using: ([String: Float], Bool)?, read = 0
+    var using: ([String: Float], Bool, Bool)?, read = 0
     print("ready")
     while true {
         let asks = ((try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
         if asks.isEmpty { usleep(10_000); continue }
         for file in asks {
             let ask = try JSONDecoder().decode(Ask.self, from: Data(contentsOf: file)), name = file.deletingPathExtension(), picture = name.appendingPathExtension("gray")
-            let put = ask.fold ?? fold
-            if using == nil || using! != (ask.addOns, put) {
-                try reader.use(ask.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: readers.appendingPathComponent($0.key), half: true), share: $0.value) }, fold: put)
-                using = (ask.addOns, put)
+            let put = ask.fold ?? fold, large = CardReader.isLarge(width: ask.width, height: ask.height)
+            if using == nil || using! != (ask.addOns, put, large) {
+                try reader.use(ask.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: readers.appendingPathComponent($0.key), half: true), share: $0.value) }, fold: put, large: large)
+                using = (ask.addOns, put, large)
                 print("\(read) read, now", ask.addOns.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: " + "))
             }
             let gray = [UInt8](try Data(contentsOf: picture)), size = ask.width * ask.height
@@ -68,10 +68,10 @@ if check {
     }
 }
 t = Date()
-try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold)
+let set = try JSONDecoder().decode(Set_.self, from: Data(contentsOf: URL(fileURLWithPath: pics + ".json")))
+try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold, large: CardReader.isLarge(width: set.width, height: set.height))
 print(String(format: "reader put in in %.2f s", -t.timeIntervalSinceNow))
 most("reader in")
-let set = try JSONDecoder().decode(Set_.self, from: Data(contentsOf: URL(fileURLWithPath: pics + ".json")))
 let bytes = try Data(contentsOf: URL(fileURLWithPath: pics + ".gray"), options: .mappedIfSafe), size = set.width * set.height
 var out: [[String: Any]] = []; t = Date(); let n = min(only, set.keys.count)
 if check {

@@ -6,6 +6,7 @@ MODELS is the folder with the trained add-ons (trocr-glmNAME-h0/lora). FIXED is 
 question, brightness table and word pieces the pictures' test tool writes (fixed.json).
 The model is the published GLM-OCR (MIT), from the Hugging Face cache, without the one
 layer it does not use when reading. The add-ons are kept in 16 bits, as tested.
+Run ios/make-eyes.py on the model.safetensors this writes, for the Neural Engine.
 """
 
 import json
