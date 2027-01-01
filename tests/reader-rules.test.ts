@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agreed, answer, askSecond, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+import { agreed, answer, askLast, askSecond, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
 
 const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks"];
 let row = 0;
@@ -44,6 +44,26 @@ describe("from the readers to a number", () => {
     expect([out!.value, out!.why]).toEqual([14, null]);
     for (const open of [b([14, 0.979]), b([11, 0.999]), b()]) expect(() => answer(open)).toThrow(/has not read/); // never a guess from three that do not agree
     expect(why({ ...b([14, 0.99]), copy: "14+" })).toBe("sum or note"); // the checks still count
+  });
+
+  it("leaves the last reader out only where nothing it could say changes the number or what a person sees", () => {
+    let seed = 1;
+    const some = <T,>(of: readonly T[]): T => of[(seed = (seed * 48271) % 2147483647) % of.length]!;
+    const values = [0, 1, 2, 7, 12, 17, 212, 1217], sures = [0.01, 0.3, 0.6, 0.9, 0.97, 0.999];
+    let without = 0;
+    for (let n = 0; n < 3000; n++) {
+      const mostly = some(values), b = box(mostly, some(sures), Object.fromEntries(ALL.filter(() => some([0, 0, 1])).map((r) => [r, [some(values), some(sures)]])), { tally: [some([0, 0, 2, 7, 12]), some(sures)], copy: some(["", "1", "12", "17", "7+", "212"]) });
+      delete b.reads.bigrow;
+      if (settled(b) || agreed(b)) continue; // none of the six is asked
+      if (askLast(b)) { expect(() => answer(b)).toThrow(/has not read/); continue; }
+      without++;
+      const [ours] = readCleanup([b]);
+      for (const v of [...values, 3, 57, 999]) for (const sure of [0, ...sures, 1]) {
+        const [other] = readCleanup([{ ...b, reads: { ...b.reads, bigrow: [v, sure] } }]);
+        expect([other!.value, other!.why]).toEqual([ours!.value, ours!.why]);
+      }
+    }
+    expect(without).toBeGreaterThan(300);
   });
 
   it("checks a box only as far as a check could change something", () => {

@@ -92,12 +92,12 @@ public final class CardReader {
     }
 
     /// Whether the Neural Engine does not take pictures of this size (`use`).
-    public static func isLarge(width: Int, height: Int) -> Bool { Eyes.size(for: width * height / 784) == nil }
+    public static func isLarge(width: Int, height: Int) -> Bool { Eyes.size(for: width * height / 784, of: width * height / 784) == nil }
 
     /// Whether the Neural Engine can be shown everything that is written in a picture (`Look.ink`), however large it is.
     public static func inkFits(_ gray: [UInt8], width: Int, height: Int) -> Bool {
-        let n = squares(gray, width: width, height: height, over: Look.ink.most).count
-        return n < width * height / 784 && Eyes.size(for: n) != nil
+        let n = squares(gray, width: width, height: height, over: Look.ink.most).count, whole = width * height / 784
+        return n < whole && Eyes.size(for: n, of: whole) != nil
     }
 
     /// The layers, which one of the two chips has; the rest, 0.4 GB, turns words into numbers and back, and stays.
@@ -229,7 +229,8 @@ public final class CardReader {
         guard let prompt = fixed.prompts["\(width)x\(height)"] else { throw ReaderError.message("no question for \(width)x\(height)") }
         do {
             var all = try readNow(prompt, pictures, width: width, height: height, most: most, look: look, guesses: guesses)
-            let unsure = look == .unsureAgain && !(onEngine && width * height / 784 * 4 <= Eyes.pieces[0]) ? all.indices.filter { all[$0].sure < Self.sureEnough } : []
+            // Not where nothing was left out: it would say the same again.
+            let unsure = look == .unsureAgain ? all.indices.filter { all[$0].sure < Self.sureEnough && shown(pictures[$0], width: width, height: height, look: look).count < width * height / 784 } : []
             if !unsure.isEmpty {
                 for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, look: .whole)) { all[i] = a }
             }
@@ -268,7 +269,7 @@ public final class CardReader {
     private func filled(_ squares: [Int32], _ gray: [UInt8], width: Int, height: Int) -> [Int32] {
         guard onEngine else { return squares }
         let all = width * height / 784
-        guard let size = Eyes.size(for: squares.count).map({ $0 / 4 }), size < all else { return (0 ..< all).map(Int32.init) }
+        guard let size = Eyes.size(for: squares.count, of: all).map({ $0 / 4 }), size < all else { return (0 ..< all).map(Int32.init) }
         let has = Set(squares), n = 28, across = width / n
         let spread = { (k: Int) -> Int in
             var low = UInt8.max, high = UInt8.min
@@ -277,6 +278,11 @@ public final class CardReader {
         }
         let others = (0 ..< all).filter { !has.contains(Int32($0)) }.map { (spread($0), -$0) }.sorted(by: >)
         return (squares + others.prefix(size - squares.count).map { Int32(-$0.1) }).sorted()
+    }
+
+    /// The squares of a picture the model is shown.
+    private func shown(_ gray: [UInt8], width: Int, height: Int, look: Look) -> [Int32] {
+        filled(Self.squares(gray, width: width, height: height, over: look.most), gray, width: width, height: height)
     }
 
     private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, look: Look, guesses: [[[Int32]]] = []) throws -> [Answer] {
@@ -291,9 +297,9 @@ public final class CardReader {
                 if inHand.count > self.waiting { eval(inHand.removeFirst()) }
                 try failure.check()
             }
-            let gh = height / 14, gw = width / 14, shown = pictures.map { filled(Self.squares($0, width: width, height: height, over: look.most), $0, width: width, height: height) }
+            let gh = height / 14, gw = width / 14, shown = pictures.map { self.shown($0, width: width, height: height, look: look) }
             if onEngine, let eyes = model.eyes {
-                if width * height / 196 <= Eyes.pieces[0] { eyes.only(Eyes.pieces[0]) }
+                eyes.only(for: width * height / 784)
                 let answers = try engineReads(eyes, prompt, pictures, shown: shown, width: width, height: height, most: most, guesses: guesses)
                 try failure.check()
                 return answers
@@ -332,10 +338,12 @@ public final class CardReader {
         defer { chip.finish() }   // also when it is stopped: nothing may change under the chip's hands
         let gh = height / 14, gw = width / 14, first = prompt.firstIndex(of: Int32(Sizes().picture))!, count = gh / 2 * (gw / 2)
         let turns = model.vision.turns(gh: gh, gw: gw)
-        // What may come next, as far as there is room: each digit, then each two, and then what was guessed.
+        // What may come next, as far as there is room: each digit, then each two, and then what was guessed. Only each
+        // digit where the small size then does: two looks at it, for a longer answer, take a third longer than one at the large.
         func question(_ i: Int, _ words: [Eyes.Word], _ squares: Range<Int>, next: Int32, written: [Int]) throws -> (Eyes.Ask, [[Int]: Int]) {
             var after: [(word: Eyes.Word, behind: Int)] = [], place: [[Int]: Int] = [[]: -1]
-            for length in 1 ... 2 where Eyes.room(after: words.count + after.count) >= (length == 1 ? 10 : 100) {
+            let small = i >= guesses.count && Eyes.room(after: words.count, small: true) >= 10
+            for length in 1 ... (small ? 1 : 2) where Eyes.room(after: words.count + after.count) >= (length == 1 ? 10 : 100) {
                 let p = next + Int32(written.count + length - 1)
                 for before in length == 1 ? [[]] : digits.map({ [$0] }) { for d in digits { place[before + [d]] = after.count; after.append((Eyes.Word(what: own(Int32(d)), place: (p, p, p)), place[before]!)) } }
             }
