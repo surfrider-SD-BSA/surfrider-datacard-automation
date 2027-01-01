@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answer, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+import { answer, askSecond, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
 
 const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks", "soup4"];
 let row = 0;
@@ -25,6 +25,14 @@ describe("from the readers to a number", () => {
     const b = (sure: number, unfound = true, value = 0): ReadBox => ({ card: "1", row: 1, reads: { clean2: [value, sure], count: [value, 0.9999] }, tally: null, copy: "", rowCopy: "", writeIn: false, unfound });
     expect(readCleanup([b(EMPTY_SURE)])).toEqual([{ value: 0, why: null, sure: 1 - (1 - EMPTY_SURE + 1 - 0.9999) / 2 }]);
     expect([b(EMPTY_SURE - 0.001), b(EMPTY_SURE, false), b(EMPTY_SURE, true, 1)].map(empty)).toEqual([false, false, false]);
+  });
+
+  it("the fast way: asks a second reader only where the first is unsure, takes the surer, and shows the doubtful ones", () => {
+    const b = (clean2: Reading, count?: Reading): ReadBox => ({ card: "1", row: (row += 2), reads: count ? { clean2, count } : { clean2 }, tally: null, copy: "", rowCopy: "", writeIn: false, fast: true });
+    expect([b([5, 0.98]), b([5, 0.97])].map(askSecond)).toEqual([false, true]);
+    const boxes = [b([5, 0.999]), b([5, 0.985]), b([5, 0.6], [7, 0.9]), b([5, 0.9], [5, 0.998]), b([0, 0.998])];
+    expect(readCleanup(boxes).map((x) => [x.value, x.why])).toEqual([[5, null], [5, "readers disagree"], [7, "readers disagree"], [5, null], [0, null]]);
+    expect(answer({ ...boxes[0]!, slash: true })).toBe(0);
   });
 
   it("lets the sure readers outvote a larger number of unsure ones", () => {

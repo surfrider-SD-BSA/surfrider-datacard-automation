@@ -37,6 +37,8 @@ export interface ReadBox {
    * 74 of 740 wrong where the vote had 105 (31 December 2026).
    */
   faint?: boolean;
+  /** Read the fast way: `clean2`, and `count` only where that one is not sure (`askSecond`). No votes, no checks. */
+  fast?: boolean;
   /** How many things the words in a write-in row come to ("tape 2, a cup" is 3), and how many are named (2). */
   things?: number;
   named?: number;
@@ -89,8 +91,27 @@ function surest(b: ReadBox, who: readonly Reader[]): number {
   return best;
 }
 
+/**
+ * The fast way, for a phone: a quarter of the readings. On the 3,717 test boxes
+ * 83 are wrong before a person looks, 81 with all the readers. But nobody looks
+ * for sums, notes and tallies, so after a person 11 are still wrong (181 off in
+ * all) and not 1 (1 off). The person sees 259 boxes, not 429 (31 December 2026).
+ */
+const FAST_SURE = 0.98;
+/** A person sees the boxes more doubtful than this, the most doubtful first. 0.01 showed 143 and left 22 wrong. */
+const FAST_DOUBT = 0.003;
+export const askSecond = (b: ReadBox): boolean => get(b, "clean2")[1] < FAST_SURE;
+
+/** The surer of the two, and the doubt: all of it where they give two numbers. */
+function fastReading(b: ReadBox): { value: number; doubt: number } {
+  const a = get(b, "clean2"), c = b.reads.count ?? a, best = a[1] >= c[1] ? a : c;
+  return { value: best[0], doubt: a[0] === c[0] ? 1 - best[1] : 1 };
+}
+
 export function answer(b: ReadBox): number {
-  if (b.slash || empty(b)) return 0;
+  if (b.slash) return 0;
+  if (b.fast) return fastReading(b).value;
+  if (empty(b)) return 0;
   if (settled(b) || b.faint) return get(b, "clean2")[0];
   let v = surest(b, VOTE);
   if (v >= 1000) { // never believed: the readers that say less decide
@@ -207,12 +228,18 @@ const FAINT_DOUBT = 0.45;
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
-  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
+  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : b.fast ? 1 - fastReading(b).doubt : 1 - doubt(b, settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
   let always = 0;
   boxes.forEach((b, i) => {
     if (values[i] === 0 && b.things) { // "paint roller" and no number: the sheets count one of each thing
       out[i] = { value: b.things, why: "word", sure: 0 };
       always++;
+      return;
+    }
+    if (b.fast) {
+      if (values[i]! > 0 && (b.named ?? 0) > 1) { out[i]!.why = "sum or note"; always++; return; }
+      const d = b.slash ? 0 : fastReading(b).doubt;
+      if (d > FAST_DOUBT) line.push({ i, doubt: d });
       return;
     }
     if (empty(b)) return;
@@ -232,7 +259,7 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
     if ((looksLikeTallies(b, v) && d > 0.005) || ((looksLikeAMark(b, v) || twoRows) && d > 0.02)) line.push({ i, doubt: doubt(b, VOTE, v) });
   });
   line.sort((a, b) => b.doubt - a.doubt);
-  for (const { i } of line.slice(0, Math.max(0, MOST_SHOWN - always))) out[i]!.why ??= "tally or mark";
+  for (const { i } of line.slice(0, Math.max(0, MOST_SHOWN - always))) out[i]!.why ??= boxes[i]!.fast ? "readers disagree" : "tally or mark";
   return out;
 }
 

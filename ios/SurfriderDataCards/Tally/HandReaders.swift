@@ -28,6 +28,10 @@ enum HandReaders {
         var most = 8
     }
 
+    /// The fast way: the first reader reads every box, the second only the few it is not sure of, and nobody else reads
+    /// (`askSecond` in src/lib/reader-rules.ts has what that costs). false: every reader and check, four times the work.
+    static let fast = true
+
     /// Both read every box. Where they agree and are both very sure, no other reader is needed.
     static let first = [
         Pass(reader: "clean2", picture: "row", addOns: ["clean": 0.5, "crowdf": 0.5]),
@@ -199,7 +203,7 @@ struct HandCards: Decodable {
 extension Engine {
     /// Has every box of the scan read by the handwriting readers, and gives the cards back with their numbers and only the boxes a person has to see left to check.
     func handReading() async throws -> [ScanCard] {
-        let all: HandBoxes = try await call("handStart", params: [String: String]())
+        let all: HandBoxes = try await call("handStart", params: ["fast": HandReaders.fast])
         guard !all.boxes.isEmpty else { return try await (call("handFinish", params: [String: String]()) as HandCards).cards }
         // The phone would lock itself long before it is done.
         UIApplication.shared.isIdleTimerDisabled = true
@@ -209,7 +213,8 @@ extension Engine {
         await OnScreen.shared.wait()
         let reader = try await Task.detached(priority: .userInitiated) { try HandReader() }.value
         // Work done and to do, in readings. How many boxes need the other readers and the checks is not known at first: usually one in six, and half.
-        var done = 0, others = all.boxes.count / 6, checked = all.boxes.count / 2
+        let fast = HandReaders.fast, first = fast ? Array(HandReaders.first.prefix(1)) : HandReaders.first, rest = fast ? Array(HandReaders.first.suffix(1)) : HandReaders.rest
+        var done = 0, others = all.boxes.count / (fast ? 10 : 6), checked = fast ? 0 : all.boxes.count / 2
         func run(_ passes: [HandReaders.Pass], over boxes: [[Int]]) async throws {
             guard !boxes.isEmpty else { return }
             for pass in passes {
@@ -227,15 +232,15 @@ extension Engine {
                     let reads: [[Any]] = zip(part, answers).map { [$0[0], $0[1], $1.text, $1.sure] }
                     let _: EngineAck = try await call("handReads", params: ["reader": pass.reader, "reads": reads] as [String: Any])
                     done += part.count
-                    readersProgress(done, of: all.boxes.count * HandReaders.first.count + others * HandReaders.rest.count + checked * HandReaders.checks.count, stage: "hand")
+                    readersProgress(done, of: all.boxes.count * first.count + others * rest.count + checked * HandReaders.checks.count, stage: "hand")
                 }
             }
         }
-        try await run(HandReaders.first, over: all.boxes)
+        try await run(first, over: all.boxes)
         let unsettled: HandUnsettled = try await call("handUnsettled", params: [String: String]())
         others = unsettled.boxes.count
         checked = unsettled.check.count
-        try await run(HandReaders.rest, over: unsettled.boxes)
+        try await run(rest, over: unsettled.boxes)
         try await run(HandReaders.checks, over: unsettled.check)
         #if DEBUG
         // What every reader said about every box, for checking the app against the tests.
