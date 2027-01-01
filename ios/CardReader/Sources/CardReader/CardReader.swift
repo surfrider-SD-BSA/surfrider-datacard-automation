@@ -110,7 +110,17 @@ public final class CardReader {
 
     public func read(_ gray: [UInt8], width: Int, height: Int, most: Int = 8) throws -> Answer {
         guard let prompt = fixed.prompts["\(width)x\(height)"] else { throw ReaderError.message("no question for \(width)x\(height)") }
-        return try withError { failure in
+        do { return try readNow(prompt, gray, width: width, height: height, most: most) } catch { letGo(); throw error }
+    }
+
+    /// Waits for what the chip still has in hand and forgets how it ended. iOS refuses work that is waiting when the app
+    /// leaves the screen, and MLX keeps that refusal for whoever asks next, which would fail the next picture too.
+    private func letGo() {
+        try? withError { Stream.defaultStream(.gpu).synchronize() }
+    }
+
+    private func readNow(_ prompt: [Int32], _ gray: [UInt8], width: Int, height: Int, most: Int) throws -> Answer {
+        try withError { failure in
             // The chip is given the next layer while it works on this one, so it never stands still waiting to be asked. Not
             // all of them at once (`waiting`): every layer in hand holds memory.
             var inHand: [[MLXArray]] = []

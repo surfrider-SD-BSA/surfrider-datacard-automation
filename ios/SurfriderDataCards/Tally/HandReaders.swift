@@ -115,12 +115,18 @@ actor HandReader {
     }
 
     /// iOS stops an app that uses the graphics chip while it is not on the screen: wait until it is, and do the piece
-    /// of work again if the app left the screen in the middle of it. Any other failure is a failure.
+    /// of work again if the app left the screen in the middle of it. Any other failure gets one more try, because after
+    /// it the whole scan is read by the older readers.
     private func onScreen<T>(_ work: () throws -> T) async throws -> T {
+        var failed = false
         while true {
             await OnScreen.shared.wait()
             let left = OnScreen.now.left
-            do { return try work() } catch { if OnScreen.now.left == left { throw error } }
+            do { return try work() } catch {
+                if OnScreen.now.left != left { continue }
+                if failed { throw error }
+                failed = true
+            }
         }
     }
 
