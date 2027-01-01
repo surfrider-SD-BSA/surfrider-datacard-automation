@@ -26,10 +26,11 @@ final class Eyes {
 
     /// The sizes in use for pictures of `whole` squares (four pieces each), blank paper and all. Not every one that would
     /// do: each takes memory, and few of the wide pictures are as good as empty.
-    private static func sizes(of whole: Int) -> [Int] { whole * 4 <= 640 ? [448, 640] : [640, 768, 1040] }
+    /// `little`: of pictures with so little in them that nearly all fit the smallest (the tallies); the largest are let go of then.
+    private static func sizes(of whole: Int, little: Bool = false) -> [Int] { whole * 4 <= 640 || little ? [448, 640] : [640, 768, 1040] }
 
     /// The set size for `squares` squares of a picture that has `whole`.
-    static func size(for squares: Int, of whole: Int) -> Int? { sizes(of: whole).first { $0 >= squares * 4 } }
+    static func size(for squares: Int, of whole: Int, little: Bool = false) -> Int? { (sizes(of: whole, little: little) + sizes(of: whole)).first { $0 >= squares * 4 } }
 
     // MARK: The files
 
@@ -56,7 +57,7 @@ final class Eyes {
     }
 
     /// Each loaded file holds 0.1 GB of the phone's memory, which is not in the app's own count: the sizes not in use are let go of.
-    func only(for whole: Int) { for n in Self.pieces where !Self.sizes(of: whole).contains(n) { for f in Self.eyes { loaded["\(f)p\(n)"] = nil } } }
+    func only(for whole: Int, little: Bool) { for n in Self.pieces where !Self.sizes(of: whole, little: little).contains(n) { for f in Self.eyes { loaded["\(f)p\(n)"] = nil } } }
 
     func letGo() { loaded = [:]; addOns = [] }
 
