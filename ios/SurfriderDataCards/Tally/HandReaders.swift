@@ -35,7 +35,7 @@ enum HandReaders {
     /// The first reads every box, the second every one but the surely empty. Where they agree and are both very sure, no other reader is needed.
     static let first = Pass(reader: "clean2", picture: "row", addOns: ["clean": 0.5, "crowdf": 0.5]), second = Pass(reader: "count", picture: "tallies", addOns: ["count": 1])
     /// Taught on light pencil: looks once more at such boxes, except the surely empty. It changes no number, only whether a person is asked (`askAgain` in src/lib/reader-rules.ts).
-    static let again = Pass(reader: "again", picture: "row", addOns: ["newrows": 0.5, "crowdf": 0.5])
+    static let again = Pass(reader: "again", picture: "row", addOns: ["newrows": 0.5, "crowdf": 0.5], look: .lightAgain)
     /// Reads the boxes those two do not settle, about one in six.
     static let third = Pass(reader: "full", picture: "row", addOns: ["full": 1])
     /// These read the ones the third does not agree on either, or not surely. They see the whole picture at once: most of these they would have to see again.

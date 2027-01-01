@@ -213,6 +213,9 @@ public final class CardReader {
         /// miscounted without the paper between them (2 more wrong in 220), but every answer that changed was one the
         /// reader was under 0.98 sure of.
         case unsureAgain
+        /// The same, but only really blank paper is left out (`blank`): for the reader of light pencil. With the faint paper out
+        /// too, 39 mistakes got past a person on the 13 cleanups instead of 38.
+        case lightAgain
         /// For large pictures on the Neural Engine, which takes half of one: without the blank paper, a little darker than
         /// in `noPaper`. Of 398 such pictures the answers were as good as from the whole one where the ink fits
         /// (`inkFits`, 217 of them), and worse where some of it had to be left out.
@@ -224,7 +227,7 @@ public final class CardReader {
         /// For the large pictures of which the ink fits (`inkFits`).
         public var ofInk: Bool { self == .ink || self == .faintInk }
 
-        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .noPaper: CardReader.blank; case .unsureAgain: CardReader.faint; case .ink: 6; case .faintInk: 12 } }
+        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .noPaper, .lightAgain: CardReader.blank; case .unsureAgain: CardReader.faint; case .ink: 6; case .faintInk: 12 } }
     }
 
     /// Several pictures of one size. Each is looked at on its own; their answers are written side by side, a word of every
@@ -236,7 +239,7 @@ public final class CardReader {
         do {
             var all = try readNow(prompt, pictures, width: width, height: height, most: most, look: look, guesses: guesses)
             // Not where nothing was left out: it would say the same again.
-            let unsure = look == .unsureAgain ? all.indices.filter { i in
+            let unsure = look == .unsureAgain || look == .lightAgain ? all.indices.filter { i in
                 guard all[i].sure < Self.surer else { return false }
                 let seen = shown(pictures[i], width: width, height: height, look: look).count
                 return seen < width * height / 784 && (all[i].sure < Self.sureEnough || seen < Self.squares(pictures[i], width: width, height: height, over: Self.blank).count)
