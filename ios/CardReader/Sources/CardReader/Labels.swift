@@ -1,6 +1,19 @@
 /// What is printed in the card's rows, in the model's own word pieces, as it was seen to spell them when it copied rows of
 /// the test cards. Guesses for `CardReader.read`: they save time and change no answer.
 public enum Labels {
+    /// How the answer to a picture (`PICTURES` in src/engine.ts) may begin: with what another reader read in the box, `number`, and in a copy
+    /// with a line, nothing at all, strokes, or what is printed in the row.
+    public static func guesses(picture: String, row: Int, number: String) -> [[Int32]] {
+        let number = number.utf8.filter { (48 ... 57).contains($0) }.map { Int32($0) }   // a digit's piece is its own code
+        switch picture {
+        case "copyrow":
+            let all = spelled[row] ?? []
+            return all + [[32], [10], [378]].flatMap { space in all.filter { $0.last != 32 }.map { $0 + space + number } }
+        case "copy": return [[5161], [2721, 6237, 5557, 378, 2721], [49, 49, 49, 49], number]   // "---", an empty block, "1111"
+        default: return [number]
+        }
+    }
+
     public static let spelled: [Int: [[Int32]]] = [
         18: [[67, 364, 56387, 3202, 1866, 32], [67, 364, 56387, 3202, 1866]],
         19: [[4046, 6932, 472, 2483, 1409, 32], [4046, 6932, 472, 2483, 1409]],

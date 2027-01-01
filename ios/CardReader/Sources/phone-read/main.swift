@@ -86,6 +86,9 @@ if check {
         print("stopped at step \(at):", stopped, "| the same again:", again.text == whole.text && again.sure == whole.sure)
     }
 }
+// What the first reader said, for the guesses, as the app has it (SAID: a file this program wrote).
+struct Said: Decodable { let key: String, text: String }
+let said = try ProcessInfo.processInfo.environment["SAID"].map { Dictionary(try JSONDecoder().decode([Said].self, from: Data(contentsOf: URL(fileURLWithPath: $0))).map { ($0.key, $0.text) }) { $1 } } ?? [:]
 let together = Int(ProcessInfo.processInfo.environment["TOGETHER"] ?? "") ?? 8
 var which = (0 ..< n).filter { keys?.contains(set.keys[$0]) ?? true }
 var took: [Double] = []   // seconds a picture, a batch at a time
@@ -101,7 +104,7 @@ for start in starts {
     let part = Array(which[start ..< min(start + together, start < here ? here : which.count)])
     if look == .ink, start == here { try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold, large: true); print("\(large.count) of \(which.count) for the graphics chip") }
     let answers = try reader.read(part.map(picture), width: set.width, height: set.height, most: most, look: start < here ? look : .noFiller,
-                                  guesses: pics.hasSuffix("-copyrow") ? part.map { Labels.spelled[Int(set.keys[$0].split(separator: ":").last!)!] ?? [] } : [])
+                                  guesses: part.map { Labels.guesses(picture: String(pics.split(separator: "-").last!), row: Int(set.keys[$0].split(separator: ":").last!)!, number: said[set.keys[$0]] ?? "") })
     for (i, a) in zip(part, answers) { out.append(["key": set.keys[i], "text": a.text, "conf": a.sure, "tokens": a.tokens]) }
     took.append(-t.timeIntervalSinceNow / Double(part.count))
     if start / together % max(1, which.count / together / 20) == 0 { print(String(format: "%d of %d, %.0f s", out.count, which.count, -began.timeIntervalSinceNow)) }
