@@ -741,6 +741,9 @@ function handPictures(params: { kind: keyof typeof PICTURES; boxes: [number, num
   return { width, height, gray: btoa(gray) };
 }
 
+/** The last row on the back of the card: below it there is only paper. */
+const LAST_ROW = Math.max(...WRITE_IN_ROWS);
+
 /** What one reader said, as [card, row, text, how sure]. */
 function handReads(params: { reader: Reader | "tallycount" | "copy" | "copyrow"; reads: [number, number, string, number][] }) {
   for (const [card, row, text, sure] of params.reads) {
@@ -792,6 +795,12 @@ function handFinish(params: { detail?: boolean }) {
     ...linesDown(ones.map((o) => ({ ...o, through: pictures.strokeThrough(o.cut) }))),
   ]);
   for (const b of boxes) b.slash = nothing.has(`${sideOf(b)}:${b.row}`);
+  for (const b of boxes) {
+    if (!WRITE_IN_ROWS.has(b.row)) continue;
+    const cut = cellOf(b).rowCut!;
+    b.beside = pictures.writtenBeside(cut);
+    b.below = b.row === LAST_ROW && pictures.writtenBelow(cut);
+  }
   for (const b of boxes) {
     // Light pencil the phone's text reader misses ("champagne top") is often in the copy of the row.
     const text = state.written.get(`${b.card}:${b.row}`) ?? "";
