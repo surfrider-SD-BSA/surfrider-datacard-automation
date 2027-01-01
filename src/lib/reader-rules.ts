@@ -206,6 +206,14 @@ function digitInFront(b: ReadBox, ours: number): boolean {
  * person instead of 55 (31 December 2026).
  */
 const FAINT_DOUBT = 0.45;
+/**
+ * The places that are left go to the boxes with tallies or an odd mark that the
+ * readers are least sure of, and only above this. Nearly sure ones filled the
+ * list up to the limit for nothing: of 181 such looks on the 13 cleanups 12
+ * found a mistake. This takes away 72 of them and none of the 12. Chosen on 6
+ * of the cleanups, then tried once on the other 7 (1 January 2027).
+ */
+const WORTH_A_LOOK = 0.02;
 
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
@@ -236,7 +244,7 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
     if ((looksLikeTallies(b, v) && d > 0.005) || ((looksLikeAMark(b, v) || twoRows) && d > 0.02)) line.push({ i, doubt: doubt(b, VOTE, v) });
   });
   line.sort((a, b) => b.doubt - a.doubt);
-  for (const { i } of line.slice(0, Math.max(0, MOST_SHOWN - always))) out[i]!.why ??= "tally or mark";
+  for (const { i } of line.filter((l) => l.doubt > WORTH_A_LOOK).slice(0, Math.max(0, MOST_SHOWN - always))) out[i]!.why ??= "tally or mark";
   return out;
 }
 
