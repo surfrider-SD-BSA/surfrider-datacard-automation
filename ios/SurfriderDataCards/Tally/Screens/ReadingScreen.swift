@@ -116,6 +116,14 @@ struct ReadingScreen: View {
                         .foregroundStyle(Nocturne.text(68))
                         .fixedSize(horizontal: false, vertical: true)
 
+                    if scan.olderReaders == true, !model.allCells.isEmpty {
+                        Text("The best handwriting reader could not run this time, so more numbers may be wrong. Close other apps and read the scan again, or check every number on the cards list.")
+                            .font(Nocturne.Face.label(13, weight: .medium))
+                            .lineSpacing(3)
+                            .foregroundStyle(Nocturne.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     // The back button is hidden here, so every way this screen can
                     // end needs a button out: nothing written found (a single page,
                     // or the wrong file) and nothing left to check both had none.

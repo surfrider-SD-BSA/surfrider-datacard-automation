@@ -179,6 +179,7 @@ final class HarnessUITests: XCTestCase {
         }
         XCTAssertTrue(start.exists || cardsOnly.exists, "reading did not finish in 90 minutes: \(texts(app))")
         note("read in \(Int(Date().timeIntervalSince(began)))s")
+        note("best reader: \(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The best handwriting reader could not'")).count == 0 ? "used" : "NOT USED, and the screen says so")")
         shot("reading-done")
         if cardsOnly.exists {
             note("NOTHING TO CHECK: \(texts(app))")
