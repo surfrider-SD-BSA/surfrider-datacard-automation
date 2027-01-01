@@ -1,4 +1,4 @@
-// phone-read MODEL_FOLDER PICS/SET-KIND OUT.json [--lora FOLDER[:SHARE]]... [--half] [--most N] [--only N] [--check]
+// phone-read MODEL_FOLDER PICS/SET-KIND OUT.json [--lora FOLDER[:SHARE]]... [--half] [--most N] [--only N] [--keys FILE] [--check]
 // Reads every picture of a set with one reader, in the phone's own engine, and says how long it took and the most memory it used.
 // phone-read --serve FOLDER READERS_FOLDER: reads for the app in the simulator, where MLX does not run (HandReaders.standIn).
 import CardReader
@@ -6,22 +6,25 @@ import Foundation
 import MLX
 
 setvbuf(stdout, nil, _IOLBF, 0)
-var args = Array(CommandLine.arguments.dropFirst()), loras: [(String, Float)] = [], most = 8, only = Int.max, half = false, check = false, plain: [String] = []
+var args = Array(CommandLine.arguments.dropFirst()), loras: [(String, Float)] = [], most = 8, only = Int.max, keys: Set<String>?, half = false, check = false, plain: [String] = []
 while !args.isEmpty {
     let a = args.removeFirst()
     switch a {
     case "--lora": let p = args.removeFirst().split(separator: ":"); loras.append((String(p[0]), p.count > 1 ? Float(p[1])! : 1))
     case "--most": most = Int(args.removeFirst())!
     case "--only": only = Int(args.removeFirst())!
+    case "--keys": keys = Set(try JSONDecoder().decode([String].self, from: Data(contentsOf: URL(fileURLWithPath: args.removeFirst()))))   // only these boxes
     case "--half": half = true
     case "--check": check = true
     default: plain.append(a)
     }
 }
+let waiting = Int(ProcessInfo.processInfo.environment["WAITING"] ?? "") ?? 1   // as on a phone with memory to spare; 0: as on one without
 if plain.first == "--serve" {
     struct Ask: Decodable { let width: Int, height: Int, most: Int, addOns: [String: Float] }
     let folder = URL(fileURLWithPath: plain[1]), readers = URL(fileURLWithPath: plain[2]), files = FileManager.default
     let reader = try CardReader(model: readers, fixed: readers.appendingPathComponent("fixed.json"))
+    reader.waiting = waiting
     var using: [String: Float]?, read = 0
     print("ready")
     while true {
@@ -51,6 +54,7 @@ Memory.cacheLimit = (Int(ProcessInfo.processInfo.environment["CACHE"] ?? "") ?? 
 func most(_ what: String) { print(String(format: "  %@: now %.2f GB, at most %.2f, kept spare %.2f", what, Double(Memory.activeMemory) / 1e9, Double(Memory.peakMemory) / 1e9, Double(Memory.cacheMemory) / 1e9)); Memory.peakMemory = 0 }
 var t = Date()
 let reader = try CardReader(model: model, fixed: folder.appendingPathComponent("fixed.json"))
+reader.waiting = waiting
 print(String(format: "loaded in %.1f s, %.2f GB", -t.timeIntervalSinceNow, Double(Memory.activeMemory) / 1e9))
 most("model in")
 if check {
@@ -62,8 +66,7 @@ if check {
     }
 }
 t = Date()
-let addOns = try loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }
-try reader.use(addOns)
+try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) })
 print(String(format: "reader put in in %.2f s", -t.timeIntervalSinceNow))
 most("reader in")
 let set = try JSONDecoder().decode(Set_.self, from: Data(contentsOf: URL(fileURLWithPath: pics + ".json")))
@@ -81,11 +84,11 @@ if check {
         print("stopped at step \(at):", stopped, "| the same again:", again.text == whole.text && again.sure == whole.sure)
     }
 }
-for i in 0 ..< n {
+for i in 0 ..< n where keys?.contains(set.keys[i]) ?? true {
     let a = try reader.read([UInt8](bytes[i * size ..< (i + 1) * size]), width: set.width, height: set.height, most: most)
     out.append(["key": set.keys[i], "text": a.text, "conf": a.sure, "tokens": a.tokens])
     if i == 0 || (i + 1) % max(1, n / 20) == 0 { print(String(format: "%d of %d, %.0f s", i + 1, n, -t.timeIntervalSinceNow)) }
 }
 try JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: plain[2]))
 most("reading")
-print(String(format: "done: %.3f s a picture", -t.timeIntervalSinceNow / Double(max(1, n))))
+print(String(format: "done: %.3f s a picture", -t.timeIntervalSinceNow / Double(max(1, out.count))))

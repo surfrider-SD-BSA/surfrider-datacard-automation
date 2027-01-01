@@ -55,6 +55,8 @@ enum HandReaders {
 
     /// The most memory a reading was seen to take, 2.9 GB, and some to spare.
     private static let memoryNeeded = 3_300_000_000
+    /// With this much the faster way is used (`CardReader.waiting`), which was seen to take 3.4 GB.
+    static let memoryForSpeed = 4_000_000_000
 
     /// Whether this phone can run them: the files are in the app and there is room for them in memory.
     static var available: Bool {
@@ -100,7 +102,9 @@ actor HandReader {
     init() throws {
         guard let folder = HandReaders.folder else { throw EngineError.failed("the readers are not in the app") }
         self.folder = folder
+        let roomy = os_proc_available_memory() > HandReaders.memoryForSpeed
         reader = try CardReader(model: folder, fixed: folder.appendingPathComponent("fixed.json"))
+        reader.waiting = roomy ? 1 : 0
         reader.mayGoOn = { OnScreen.now.here }
     }
 
@@ -204,9 +208,14 @@ extension Engine {
             guard !boxes.isEmpty else { return }
             for pass in passes {
                 try await reader.use(pass)
-                for start in stride(from: 0, to: boxes.count, by: 8) {
-                    let part = Array(boxes[start ..< min(start + 8, boxes.count)])
-                    let made: HandPictures = try await call("handPictures", params: ["kind": pass.picture, "boxes": part] as [String: Any])
+                let parts = stride(from: 0, to: boxes.count, by: 8).map { Array(boxes[$0 ..< min($0 + 8, boxes.count)]) }
+                func pictures(_ part: [[Int]]) async throws -> HandPictures { try await call("handPictures", params: ["kind": pass.picture, "boxes": part] as [String: Any]) }
+                // The next pictures are made while these are read: the reading is the graphics chip's work, the pictures are not.
+                var coming = Task { try await pictures(parts[0]) }
+                defer { coming.cancel() }
+                for (i, part) in parts.enumerated() {
+                    let made = try await coming.value
+                    if i + 1 < parts.count { coming = Task { try await pictures(parts[i + 1]) } }
                     guard let gray = Data(base64Encoded: made.gray), gray.count == made.width * made.height * part.count else { throw EngineError.failed("the boxes' pictures did not arrive whole") }
                     let answers = try await reader.read(pass, gray: gray, width: made.width, height: made.height)
                     let reads: [[Any]] = zip(part, answers).map { [$0[0], $0[1], $1.text, $1.sure] }
@@ -235,3 +244,68 @@ extension Engine {
         return finished.cards
     }
 }
+
+// MARK: - Timing
+
+#if READER_TIMING && !targetEnvironment(simulator)
+import MLX
+
+/// Only in builds made with READER_TIMING. Started with TIMING=pictures, reads the sets of pictures in Documents/timing
+/// with every setting by turns; with TIMING=scan, reads the PDF there as a cleanup, with no screens. Writes what was
+/// read and how long it took to Documents/timing/out.
+enum ReaderTiming {
+    private struct PictureSet: Decodable { let width: Int, height: Int, keys: [String] }
+    private static let folder = URL.documentsDirectory.appendingPathComponent("timing"), out = folder.appendingPathComponent("out")
+    @MainActor private static var log = ""
+
+    @MainActor private static func note(_ s: String) {
+        print("timing:", s); log += s + "\n"
+        try? log.write(to: out.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
+    }
+
+    @MainActor static func run(_ engine: Engine) async {
+        guard let what = ProcessInfo.processInfo.environment["TIMING"] else { return }
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        UIApplication.shared.isIdleTimerDisabled = true
+        let gb = { (n: Int) in String(format: "%.2f GB", Double(n) / 1e9) }
+        note("\(what): memory the app may still take \(gb(os_proc_available_memory())), heat \(ProcessInfo.processInfo.thermalState.rawValue)")
+        do {
+            if what == "scan" {
+                let pdf = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.pathExtension == "pdf" }!
+                let began = Date()
+                let result = try await engine.process(pdf: pdf) { _ in }
+                let boxes = result.cards.flatMap { c in c.cells.map { ["card": c.cardNumber, "row": $0.row, "value": $0.prefill?.value ?? -1, "why": $0.prefill?.why ?? ""] as [String: Any] } }
+                try JSONSerialization.data(withJSONObject: boxes).write(to: out.appendingPathComponent("boxes.json"))
+                note("scan: \(result.cards.count) cards, \(boxes.count) boxes, \(Int(-began.timeIntervalSinceNow)) s, most memory \(gb(Memory.peakMemory)), heat \(ProcessInfo.processInfo.thermalState.rawValue)")
+            } else {
+                try await Task.detached(priority: .userInitiated) { try await pictures() }.value
+            }
+            note("finished")
+        } catch { note("FAILED: \(error)") }
+    }
+
+    private static func pictures() async throws {
+        let glm = HandReaders.folder!
+        var t = Date()
+        let reader = try CardReader(model: glm, fixed: glm.appendingPathComponent("fixed.json"))
+        await note(String(format: "loaded in %.1f s", -t.timeIntervalSinceNow))
+        let n = Int(ProcessInfo.processInfo.environment["PICTURES"] ?? "") ?? 24
+        for pass in HandReaders.first + HandReaders.rest.suffix(1) + HandReaders.checks {
+            let file = folder.appendingPathComponent("new-\(pass.picture)")
+            guard let data = try? Data(contentsOf: file.appendingPathExtension("json")) else { continue }
+            let set = try JSONDecoder().decode(PictureSet.self, from: data), gray = try Data(contentsOf: file.appendingPathExtension("gray"), options: .mappedIfSafe), size = set.width * set.height
+            try reader.use(pass.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: glm.appendingPathComponent($0.key), half: true), share: $0.value) })
+            for waiting in [0, 1, 0, 1] {
+                reader.waiting = waiting; Memory.peakMemory = 0; t = Date()
+                var said: [[String: Any]] = []
+                for i in 0 ..< min(n, set.keys.count) {
+                    let a = try reader.read([UInt8](gray[i * size ..< (i + 1) * size]), width: set.width, height: set.height, most: pass.most)
+                    said.append(["key": set.keys[i], "text": a.text, "conf": a.sure])
+                }
+                try JSONSerialization.data(withJSONObject: said).write(to: out.appendingPathComponent("\(pass.reader)-\(waiting).json"))
+                await note(String(format: "%@ waiting %d: %.3f s a picture, most memory %.2f GB, heat %d", pass.reader, waiting, -t.timeIntervalSinceNow / Double(said.count), Double(Memory.peakMemory) / 1e9, ProcessInfo.processInfo.thermalState.rawValue))
+            }
+        }
+    }
+}
+#endif

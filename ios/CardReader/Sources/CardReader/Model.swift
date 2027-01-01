@@ -104,10 +104,10 @@ final class VisionTower: Module {
         downsample = Conv2d(inputChannels: s.vHidden, outputChannels: s.hidden, kernelSize: 2, stride: 2)
     }
 
-    /// `x`: 14 x 14 pieces in two-by-two order, gh x gw of them.
-    func callAsFunction(_ x: MLXArray, gh: Int, gw: Int, step: Step) throws -> MLXArray {
-        let weight = patchEmbed.proj.weight
-        var h = patchEmbed.proj(x.asType(weight.dtype).reshaped(-1, 3, 2, 14, 14).movedAxis(source: 1, destination: 4)).reshaped(-1, s.vHidden)
+    /// Where each piece is, as the turns the layers give it. The same for every picture of a size, so made once.
+    private var made: [String: (MLXArray, MLXArray)] = [:]
+    private func turns(gh: Int, gw: Int) -> (MLXArray, MLXArray) {
+        if let m = made["\(gh)x\(gw)"] { return m }
         var rows: [Int32] = [], columns: [Int32] = []
         for a in stride(from: 0, to: gh, by: 2) { for b in stride(from: 0, to: gw, by: 2) {
             for (i, j) in [(0, 0), (0, 1), (1, 0), (1, 1)] { rows.append(Int32(a + i)); columns.append(Int32(b + j)) }
@@ -117,7 +117,17 @@ final class VisionTower: Module {
         let turn = concatenated([rows, columns].map { outer(MLXArray($0).asType(.float32), speeds) }, axis: -1)
         let wide = { (m: MLXArray) in tiled(m.expandedDimensions(axis: 1), repetitions: [1, 1, 2]) }
         let c = wide(MLX.cos(turn)), sn = wide(MLX.sin(turn))
-        // One layer at a time: queued all at once they need 0.7 GB more, which a phone does not have to spare.
+        eval(c, sn)
+        made["\(gh)x\(gw)"] = (c, sn)
+        return (c, sn)
+    }
+
+    /// `x`: 14 x 14 pieces in two-by-two order, gh x gw of them.
+    func callAsFunction(_ x: MLXArray, gh: Int, gw: Int, step: Step) throws -> MLXArray {
+        let weight = patchEmbed.proj.weight
+        var h = patchEmbed.proj(x.asType(weight.dtype).reshaped(-1, 3, 2, 14, 14).movedAxis(source: 1, destination: 4)).reshaped(-1, s.vHidden)
+        let (c, sn) = turns(gh: gh, gw: gw)
+        // A layer at a time (`CardReader.waiting`): queued all at once they need 0.7 GB more, which a phone does not have to spare.
         for block in blocks { h = block(h, cos: c, sin: sn); try step(h) }
         return merger(downsample(postNorm(h).reshaped(-1, 2, 2, s.vHidden)).reshaped(-1, s.hidden))
     }

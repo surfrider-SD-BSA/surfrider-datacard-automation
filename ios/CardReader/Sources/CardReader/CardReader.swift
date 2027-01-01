@@ -2,19 +2,17 @@ import Foundation
 import MLX
 import MLXNN
 
-/// A trained layer's own weights plus the add-on of the reader in use. The sum is done in full precision and
+/// A trained layer's own weights plus the add-ons of the reader in use. The sum is done in full precision and
 /// rounded back once, as when the readers were trained and tested.
 final class AddOnLinear: Linear {
-    struct Part { let a: MLXArray, b: MLXArray, scale: Float }
-    var parts: [Part] = []
+    /// The add-ons side by side, each column with its share, so that several cost one step and not one each.
+    var addOn: (a: MLXArray, b: MLXArray, shares: MLXArray)?
 
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
         let y = super.callAsFunction(x)
-        guard !parts.isEmpty else { return y }
-        var sum = y.asType(.float32)
-        let wide = x.asType(.float32)
-        for p in parts { sum = sum + matmul(matmul(wide, p.a.asType(.float32).T), p.b.asType(.float32).T) * p.scale }
-        return sum.asType(y.dtype)
+        guard let addOn else { return y }
+        let small = matmul(x.asType(.float32), addOn.a.asType(.float32)) * addOn.shares
+        return addMM(y.asType(.float32), small, addOn.b.asType(.float32)).asType(y.dtype)
     }
 }
 
@@ -58,6 +56,9 @@ public final class CardReader {
     private var layers: [String: AddOnLinear] = [:]
     /// Asked before every piece of work for the graphics chip; false makes `use` and `read` throw `ReaderError.stopped`.
     public var mayGoOn: () -> Bool = { true }
+    /// Pieces of work the chip has waiting at most, besides the one it is at. 1 is a fifth faster than 0, where each is
+    /// waited for, and takes up to 0.5 GB more memory; 2 is no faster than 1. The answers are the same.
+    public var waiting = 0
 
     // Without `withError` a failure in MLX (no memory, or the graphics chip refused) would close the app; with it, it is thrown.
 
@@ -80,15 +81,21 @@ public final class CardReader {
 
     /// Puts a reader's add-ons in, each with its share (an averaged reader is several at once); none: the plain model.
     public func use(_ addOns: [(AddOn, share: Float)]) throws {
-        for layer in layers.values { layer.parts = [] }
+        var parts: [String: [(a: MLXArray, b: MLXArray, share: Float)]] = [:]
         for (addOn, share) in addOns {
             for (path, w) in addOn.layers {
-                guard let layer = layers[path] else { throw ReaderError.message("no layer \(path)") }
-                layer.parts.append(.init(a: w.a, b: w.b, scale: addOn.scale * share))
+                guard layers[path] != nil else { throw ReaderError.message("no layer \(path)") }
+                parts[path, default: []].append((w.a.T, w.b.T, addOn.scale * share))
+            }
+        }
+        for (path, layer) in layers {
+            layer.addOn = parts[path].map { p in
+                (contiguous(concatenated(p.map { $0.a }, axis: 1)), contiguous(concatenated(p.map { $0.b }, axis: 0)),
+                 MLXArray(p.flatMap { Array(repeating: $0.share, count: $0.a.dim(1)) }))
             }
         }
         guard mayGoOn() else { throw ReaderError.stopped }
-        try withError { eval(layers.values.flatMap { $0.parts.flatMap { [$0.a, $0.b] } }) }
+        try withError { eval(layers.values.compactMap { $0.addOn }.flatMap { [$0.a, $0.b, $0.shares] }) }
     }
 
     /// The picture as the model takes it: brightness scaled, in 14 x 14 pieces, four by four together. Our pictures already have sizes it takes unchanged.
@@ -104,9 +111,14 @@ public final class CardReader {
     public func read(_ gray: [UInt8], width: Int, height: Int, most: Int = 8) throws -> Answer {
         guard let prompt = fixed.prompts["\(width)x\(height)"] else { throw ReaderError.message("no question for \(width)x\(height)") }
         return try withError { failure in
-            try read(prompt, input(gray, width: width, height: height), gh: height / 14, gw: width / 14, most: most) { (work: MLXArray...) in
+            // The chip is given the next layer while it works on this one, so it never stands still waiting to be asked. Not
+            // all of them at once (`waiting`): every layer in hand holds memory.
+            var inHand: [[MLXArray]] = []
+            return try read(prompt, input(gray, width: width, height: height), gh: height / 14, gw: width / 14, most: most) { (work: MLXArray...) in
                 guard self.mayGoOn() else { throw ReaderError.stopped }
-                eval(work)
+                asyncEval(work)
+                inHand.append(work)
+                if inHand.count > self.waiting { eval(inHand.removeFirst()) }
                 try failure.check()
             }
         }
