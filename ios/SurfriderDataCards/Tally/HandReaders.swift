@@ -362,6 +362,7 @@ extension Engine {
                 var coming = Task { try await pictures(parts[0]) }
                 defer { coming.cancel() }
                 for (i, part) in parts.enumerated() {
+                    try Task.checkCancellation()   // the large pictures, when the copies beside them failed
                     let made = try await coming.value
                     pictured += lap()
                     if i + 1 < parts.count { coming = Task { try await pictures(parts[i + 1]) } }
@@ -395,7 +396,7 @@ extension Engine {
         let large = try await run([HandReaders.large], over: last.boxes)
         // The graphics chip reads the large pictures while the Neural Engine copies, where the phone has the memory for both.
         var aside: Task<Void, Error>?
-        if engine != nil, !large.isEmpty, HandReaders.roomForBoth {
+        if engine != nil, await first.trouble == nil, !large.isEmpty, HandReaders.roomForBoth {
             aside = Task {
                 let other = try await Task.detached(priority: .userInitiated) { try HandReader(engine: nil) }.value
                 try await run([HandReaders.larger], over: large, with: other)

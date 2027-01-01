@@ -68,7 +68,8 @@ The first time after the app is installed or updated iOS makes those files ready
 its chip. That takes about five minutes, is begun when the app opens, and needs room:
 with less than 5 GB free it is not tried. Then, on iOS 17, or should it fail, the
 graphics chip does the reading (Apple's MLX), and the answers are as good. It also
-reads the few large pictures the Neural Engine does not take.
+reads the few large pictures the Neural Engine does not take, while that one makes
+the copies if there is memory for both.
 
 They need the "increased memory limit" entitlement, about 3.3 GB of memory free, and
 their files (`SurfriderDataCards/readers/README.md`). Without the files or the memory
