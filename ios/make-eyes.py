@@ -6,10 +6,10 @@ MODEL is the model.safetensors ios/pack-readers.py writes, OUT the app's readers
   eyes-a, eyes-b  the picture half, 12 layers each, for pictures of 640 and of 1040 pieces
   text-a, text-b  the text half, 8 layers each, for 320 words: a picture of 1040 pieces with its question is 272, and the longest
                   answer 48; one of 640 leaves room to try every number of one and two digits at once (Eyes.swift)
-  shared.json     where in those files the large weights are: the graphics chip reads them there too, for large
+  shared.json     where in those files the large weights are, and the scales of their rows: the graphics chip reads them there too, for large
                   pictures, and for everything on iOS 17
   model.safetensors  the weights that are not in them
-iOS keeps a prepared copy of a file's weights for each size, 0.4 GB a file, on the phone and in memory while it is loaded
+iOS keeps a prepared copy of a file's weights for each size, 0.2 GB a file, on the phone and in memory while it is loaded
 (where the app's own count does not show it), so there are as few sizes as will do.
 Add-ons are inputs, so that one file serves all readers. The maths is Model.swift's.
 """
@@ -42,6 +42,7 @@ def weight(name):
 
 
 shared = {}  # the large weights as they are in the files: a fingerprint of the numbers -> name, shape, heads
+scales = {}  # and of what each of their rows is to be multiplied by -> names
 
 
 def layer(x, name, fed, short, heads=0):
@@ -49,12 +50,17 @@ def layer(x, name, fed, short, heads=0):
     w = weight(name + ".weight")
     if heads:  # each head's even places, then its odd ones: see `turned`
         w = w.reshape(heads, w.shape[0] // heads // 2, 2, -1).transpose(0, 2, 1, 3).reshape(w.shape)
-    w = f16(w)
-    shared[hashlib.sha1(w.tobytes()).hexdigest()] = (name + ".weight", w.shape, heads)
+    # In 8 bits, each row with its own scale: half the room in the app, on the phone and in memory, and a seventh faster. Of
+    # 541 boxes none was read differently, and how sure the reader was moved by 0.0004, less than from one chip to the other.
+    scale = f16(np.abs(w).max(axis=1, keepdims=True) / 127)
+    small = np.clip(np.rint(w / scale.astype(np.float32)), -127, 127).astype(np.int8)
+    shared[hashlib.sha1(small.tobytes()).hexdigest()] = (name + ".weight", w.shape, heads)
+    scales.setdefault(hashlib.sha1(scale.tobytes()).hexdigest(), []).append(name + ".weight")
+    w = mb.constexpr_blockwise_shift_scale(data=small[:, :, None, None], scale=scale[:, :, None, None])
     bias = {"bias": f16(weight(name + ".bias"))} if name + ".bias" in head else {}
-    y = mb.conv(x=x, weight=w[:, :, None, None], pad_type="valid", **bias)
-    small = mb.matmul(x=fed[short + "_a"], y=mb.transpose(x=x, perm=[0, 2, 1, 3]))
-    return mb.add(x=y, y=mb.transpose(x=mb.matmul(x=fed[short + "_b"], y=small), perm=[0, 2, 1, 3]))
+    y = mb.conv(x=x, weight=w, pad_type="valid", **bias)
+    down = mb.matmul(x=fed[short + "_a"], y=mb.transpose(x=x, perm=[0, 2, 1, 3]))
+    return mb.add(x=y, y=mb.transpose(x=mb.matmul(x=fed[short + "_b"], y=down), perm=[0, 2, 1, 3]))
 
 
 def rms(x, name):
@@ -176,15 +182,17 @@ with tempfile.TemporaryDirectory() as t:
         shutil.rmtree(compiled, ignore_errors=True)
         shutil.move(t / f"{name}.mlmodelc", compiled)
         file = np.memmap(compiled / "weights/weight.bin", np.uint8, "r")
-        for shape, at in set(re.findall(r'tensor<fp16, \[([\d, ]+)\]>\(BLOBFILE\(path = string\("[^"]*"\), offset = uint64\((\d+)\)', (compiled / "model.mil").read_text())):
+        for shape, at in set(re.findall(r'tensor<(?:fp16|int8), \[([\d, ]+)\]>\(BLOBFILE\(path = string\("[^"]*"\), offset = uint64\((\d+)\)', (compiled / "model.mil").read_text())):
             # A note of 64 bytes, whose last two numbers of use are how long the weight is and where it starts.
             length, start = np.array(file[int(at) + 8:int(at) + 24]).view(np.uint64)
-            found = shared.get(hashlib.sha1(file[int(start):int(start + length)].tobytes()).hexdigest())
-            if found:
-                places[found[0]] = {"file": f"{name}.mlmodelc/weights/weight.bin", "at": int(start), "shape": list(found[1]), "heads": found[2]}
+            mark = hashlib.sha1(file[int(start):int(start + length)].tobytes()).hexdigest()
+            if found := shared.get(mark):
+                places.setdefault(found[0], {}).update({"file": f"{name}.mlmodelc/weights/weight.bin", "at": int(start), "shape": list(found[1]), "heads": found[2]})
+            for one in scales.get(mark, []):
+                places.setdefault(one, {})["scales"] = int(start)
         print(name, len(places), "weights found so far")
 
-assert set(places) == {n for n, _, _ in shared.values()}, "a weight is not where it should be"
+assert set(places) == {n for n, _, _ in shared.values()} and all(len(p) == 5 for p in places.values()), "a weight is not where it should be"
 (out / "shared.json").write_text(json.dumps(places))
 kept, at, body = {}, 0, []
 for name, x in head.items():
