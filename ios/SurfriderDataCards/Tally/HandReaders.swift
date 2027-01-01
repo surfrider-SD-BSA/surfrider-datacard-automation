@@ -271,6 +271,7 @@ extension Engine {
 // MARK: - Timing
 
 #if READER_TIMING && !targetEnvironment(simulator)
+import CoreML
 import MLX
 
 /// Only in builds made with READER_TIMING. Started with TIMING=pictures, reads the sets of pictures in Documents/timing
@@ -293,7 +294,7 @@ enum ReaderTiming {
         let gb = { (n: Int) in String(format: "%.2f GB", Double(n) / 1e9) }
         note("\(what): memory the app may still take \(gb(os_proc_available_memory())), heat \(ProcessInfo.processInfo.thermalState.rawValue), low power \(ProcessInfo.processInfo.isLowPowerModeEnabled)")
         do {
-            if what == "scan" {
+            if what == "chip" { try await Task.detached(priority: .userInitiated) { try await chip() }.value } else if what == "scan" {
                 let pdf = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { $0.pathExtension == "pdf" }!
                 let began = Date()
                 var told = ""
@@ -312,6 +313,29 @@ enum ReaderTiming {
             }
             note("finished")
         } catch { note("FAILED: \(error)") }
+    }
+
+    private static func chip() async throws {
+        let c = MLModelConfiguration(); c.computeUnits = .cpuAndNeuralEngine
+        var halves: [MLModel] = []
+        for name in ["v576a", "v576b"] {
+            let t = Date(); halves.append(try MLModel(contentsOf: folder.appendingPathComponent(name + ".mlmodelc"), configuration: c))
+            await note(String(format: "%@ loaded in %.1f s", name, -t.timeIntervalSinceNow))
+        }
+        func array(_ n: Int, _ value: Float16?) throws -> MLMultiArray {
+            let m = try MLMultiArray(shape: [1, NSNumber(value: n), 1, 576], dataType: .float16)
+            m.withUnsafeMutableBufferPointer(ofType: Float16.self) { b, _ in for i in b.indices { b[i] = value ?? Float16.random(in: -2 ... 2) } }
+            return m
+        }
+        let x = try array(1176, nil), cos = try array(64, 1), sin = try array(64, 0)
+        for round in 1 ... 12 {
+            let t = Date()
+            for _ in 0 ..< 50 {
+                let a = try await halves[0].prediction(from: MLDictionaryFeatureProvider(dictionary: ["x": x, "cos": cos, "sin": sin]))
+                _ = try await halves[1].prediction(from: MLDictionaryFeatureProvider(dictionary: ["x": a.featureValue(for: "out")!, "cos": cos, "sin": sin]))
+            }
+            await note(String(format: "round %d: %.0f ms a picture, heat %d, memory left %.2f GB", round, -t.timeIntervalSinceNow * 20, ProcessInfo.processInfo.thermalState.rawValue, Double(os_proc_available_memory()) / 1e9))
+        }
     }
 
     private static func pictures() async throws {

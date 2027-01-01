@@ -106,7 +106,7 @@ final class VisionTower: Module {
 
     /// Where each piece is, as the turns the layers give it. The same for every picture of a size, so made once.
     private var made: [String: (MLXArray, MLXArray)] = [:]
-    private func turns(gh: Int, gw: Int) -> (MLXArray, MLXArray) {
+    func turns(gh: Int, gw: Int) -> (MLXArray, MLXArray) {
         if let m = made["\(gh)x\(gw)"] { return m }
         var rows: [Int32] = [], columns: [Int32] = []
         for a in stride(from: 0, to: gh, by: 2) { for b in stride(from: 0, to: gw, by: 2) {
@@ -259,6 +259,7 @@ final class TextHalf: Module {
 final class CardModel: Module {
     @ModuleInfo(key: "vision_tower") var vision: VisionTower
     @ModuleInfo(key: "language_model") var text: TextHalf
+    var eyes: Eyes?
     override init() { _vision.wrappedValue = VisionTower(); _text.wrappedValue = TextHalf() }
 
     /// The published weights under this code's names; the layer the model does not use at reading time is left out.
@@ -279,7 +280,7 @@ final class CardModel: Module {
     /// The scores of the first word of the answer, and the place the next one goes.
     func start(prompt: [Int32], pieces: MLXArray, squares: [Int32], gh: Int, gw: Int, step: Step) throws -> Begun {
         let memo = Memo()
-        let seen = try vision(pieces, squares: squares, gh: gh, gw: gw, step: step), first = prompt.firstIndex(of: Int32(s.picture))!, count = gh / 2 * (gw / 2)
+        let seen = try eyes.map { try $0.see(pieces, squares: squares, turns: vision.turns(gh: gh, gw: gw)) } ?? vision(pieces, squares: squares, gh: gh, gw: gw, step: step), first = prompt.firstIndex(of: Int32(s.picture))!, count = gh / 2 * (gw / 2)
         try step([seen])
         let words = text.model.embed(MLXArray(prompt, [1, prompt.count]))
         let x = concatenated([words[0..., ..<first, 0...], seen.asType(words.dtype).expandedDimensions(axis: 0), words[0..., (first + count)..., 0...]], axis: 1)

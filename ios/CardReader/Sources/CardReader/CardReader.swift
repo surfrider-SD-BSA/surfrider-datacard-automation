@@ -57,6 +57,12 @@ public final class CardReader {
     private let file: URL
     /// The layers whose weights now hold a reader's add-ons (`fold`).
     private var folded: Set<String> = []
+    /// The picture half on the Neural Engine, `folder`/`name`PIECESa and b for each size.
+    public func useEyes(_ folder: URL, _ name: String, sizes: [Int]) throws {
+        model.eyes = try Eyes(Dictionary(uniqueKeysWithValues: sizes.map { n in (n, ["a", "b"].map { folder.appendingPathComponent("\(name)\(n)\($0).mlmodelc") }) }))
+    }
+    public var eyesTook: Double { model.eyes.map { $0.took / Double(max($0.pictures, 1)) } ?? 0 }
+
     /// Asked before every piece of work for the graphics chip; false makes `use` and `read` throw `ReaderError.stopped`.
     public var mayGoOn: () -> Bool = { true }
     /// Pieces of work the chip has waiting at most, besides the one it is at. 1 is a fifth faster than 0, where each is
@@ -208,6 +214,21 @@ public final class CardReader {
         return (kept.isEmpty ? Array(all) : kept).map(Int32.init)
     }
 
+    /// The Neural Engine takes pictures of set sizes: the room left over is filled with the least even of the squares left out.
+    private func filled(_ squares: [Int32], _ gray: [UInt8], width: Int, height: Int) -> [Int32] {
+        guard let eyes = model.eyes else { return squares }
+        let all = width * height / 784
+        guard let size = eyes.sizes.first(where: { $0 >= squares.count }), size < all else { return (0 ..< all).map(Int32.init) }
+        let has = Set(squares), n = 28, across = width / n
+        let spread = { (k: Int) -> Int in
+            var low = UInt8.max, high = UInt8.min
+            for r in k / across * n ..< k / across * n + n { for v in gray[(r * width + k % across * n) ..< (r * width + k % across * n + n)] { low = min(low, v); high = max(high, v) } }
+            return Int(high) - Int(low)
+        }
+        let others = (0 ..< all).filter { !has.contains(Int32($0)) }.map { (spread($0), -$0) }.sorted(by: >)
+        return (squares + others.prefix(size - squares.count).map { Int32(-$0.1) }).sorted()
+    }
+
     private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, look: Look) throws -> [Answer] {
         try withError { failure in
             // The chip is given the next layer while it works on this one, so it never stands still waiting to be asked. Not
@@ -221,7 +242,7 @@ public final class CardReader {
                 try failure.check()
             }
             let begun = try pictures.map { gray in
-                let b = try model.start(prompt: prompt, pieces: input(gray, width: width, height: height), squares: Self.squares(gray, width: width, height: height, over: look.most),
+                let b = try model.start(prompt: prompt, pieces: input(gray, width: width, height: height), squares: filled(Self.squares(gray, width: width, height: height, over: look.most), gray, width: width, height: height),
                                         gh: height / 14, gw: width / 14, step: step)
                 try step([b.scores] + b.memo.keys.compactMap { $0 } + b.memo.values.compactMap { $0 })
                 return b

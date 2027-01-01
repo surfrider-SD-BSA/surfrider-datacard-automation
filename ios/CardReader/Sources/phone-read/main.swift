@@ -70,6 +70,7 @@ t = Date()
 try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold)
 print(String(format: "reader put in in %.2f s", -t.timeIntervalSinceNow))
 most("reader in")
+if let eyes = ProcessInfo.processInfo.environment["EYES"] { t = Date(); try reader.useEyes(URL(fileURLWithPath: eyes), "s", sizes: [576, 1040]); print("eyes in", -t.timeIntervalSinceNow) }
 let set = try JSONDecoder().decode(Set_.self, from: Data(contentsOf: URL(fileURLWithPath: pics + ".json")))
 let bytes = try Data(contentsOf: URL(fileURLWithPath: pics + ".gray"), options: .mappedIfSafe), size = set.width * set.height
 var out: [[String: Any]] = []; t = Date(); let n = min(only, set.keys.count)
@@ -94,4 +95,4 @@ for start in stride(from: 0, to: which.count, by: together) {
 }
 try JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: plain[2]))
 most("reading")
-print(String(format: "done: %.3f s a picture", -t.timeIntervalSinceNow / Double(max(1, out.count))))
+print("eyes", reader.eyesTook); print(String(format: "done: %.3f s a picture", -t.timeIntervalSinceNow / Double(max(1, out.count))))
