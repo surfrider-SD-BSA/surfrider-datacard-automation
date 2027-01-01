@@ -15,6 +15,7 @@ DOUBT = ("marks", "full", "hard", "bigrow", "soup", "crowd", "soup4")
 TALLY = ("more", "count", "marks", "full", "hard", "bigrow", "soup")
 SURE, CAP = 0.995, 40
 FAINT_SHOW, FAINT_LINE = 0.45, 0.01
+WORTH_A_LOOK = 0.02  # tallies and odd marks the readers are surer of are not shown
 
 
 def number(s):
@@ -185,6 +186,6 @@ def cleanup(boxes):
         if (tallyish(b, o[k]) and d > 0.005) or ((mark(b, o[k]) or two) and d > 0.02):
             line.append((share(b["reads"], VOTE, o[k]), k))
     room = max(0, CAP - sum(w != "readers disagree" for w in why.values()))
-    for _, k in sorted(line, key=lambda x: -x[0])[:room]:
+    for _, k in sorted((x for x in line if x[0] > WORTH_A_LOOK), key=lambda x: -x[0])[:room]:
         why.setdefault(k, "tally or mark")
     return o, why

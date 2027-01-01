@@ -98,7 +98,7 @@ describe("what a person looks at", () => {
   });
 
   it("shows tallies and marks only when the readers are not sure, and plain numbers only when they strongly disagree", () => {
-    expect(why(box(7, 0.99, {}, { copy: "|||| ||" }))).toBe("tally or mark");
+    expect(why(box(7, 0.97, {}, { copy: "|||| ||" }))).toBe("tally or mark");
     expect(why(box(7, 0.9999, {}, { copy: "|||| ||" }))).toBe(null);
     expect(why(box(6, 0.97, {}, { copy: "6." }))).toBe("tally or mark");
     expect(why(box(6, 0.97))).toBe(null);
@@ -112,6 +112,13 @@ describe("what a person looks at", () => {
     const a = box(40, 0.97), b = { ...box(40, 0.97), row: a.row + 1 };
     expect(readCleanup([a, b]).map((x) => x.why)).toEqual(["tally or mark", "tally or mark"]);
     expect(readCleanup([a, { ...b, card: "2" }]).map((x) => x.why)).toEqual([null, null]);
+  });
+
+  it("leaves out tallies and marks the readers are nearly sure of, even with room left", () => {
+    const faint = (sure: number): ReadBox => ({ ...box(5, sure), faint: true });
+    expect([faint(0.985), faint(0.975)].map(why)).toEqual([null, "tally or mark"]);
+    expect([box(7, 0.985, {}, { copy: "|||| ||" }), box(7, 0.975, {}, { copy: "|||| ||" })].map(why)).toEqual([null, "tally or mark"]);
+    expect(why(box(7, 0.999, {}, { copy: "3+4" }))).toBe("sum or note"); // a sum is always shown
   });
 
   it(`stops at ${MOST_SHOWN} a cleanup, the most doubtful first, with notes counted in and strong disagreements on top`, () => {
