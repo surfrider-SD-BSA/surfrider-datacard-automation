@@ -28,10 +28,6 @@ enum HandReaders {
         var most = 8
     }
 
-    /// The fast way: the first reader reads every box, the second only the few it is not sure of, and nobody else reads
-    /// (`askSecond` in src/lib/reader-rules.ts has what that costs). false: every reader and check, four times the work.
-    static let fast = true
-
     /// Both read every box. Where they agree and are both very sure, no other reader is needed.
     static let first = [
         Pass(reader: "clean2", picture: "row", addOns: ["clean": 0.5, "crowdf": 0.5]),
@@ -48,19 +44,21 @@ enum HandReaders {
         Pass(reader: "soup4", picture: "row", addOns: ["full": 1 / 3, "hard": 1 / 3, "crowd": 1 / 3]),
         Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1]),
     ]
-    /// Every box again but the sure empty ones: the tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
-    static let checks = [
-        Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1]),
-        Pass(reader: "copy", picture: "copy", addOns: [:], most: 24),
-        Pass(reader: "copyrow", picture: "copyrow", addOns: [:], most: 48),
-    ]
+    /// The tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
+    /// Which boxes each is for: `checksFor` in src/lib/reader-rules.ts.
+    static let tallies = Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1])
+    static let copy = Pass(reader: "copy", picture: "copy", addOns: [:], most: 24), copyRow = Pass(reader: "copyrow", picture: "copyrow", addOns: [:], most: 48)
+
+    /// Pictures read at a time.
+    static let together = 8
+    /// From this many boxes on, a reader's add-ons are put into the model itself (`CardReader.use`), which takes as long as
+    /// it saves on about ten pictures.
+    static let worthFolding = 16
 
     static let folder = Bundle.main.url(forResource: "readers", withExtension: nil)?.appendingPathComponent("glm")
 
-    /// The most memory a reading was seen to take, 2.9 GB, and some to spare.
-    private static let memoryNeeded = 3_300_000_000
-    /// With this much the faster way is used (`CardReader.waiting`), which was seen to take 3.4 GB.
-    static let memoryForSpeed = 4_000_000_000
+    /// The most memory a reading was seen to take, 2.8 GB, and some to spare.
+    private static let memoryNeeded = 3_200_000_000
 
     /// Whether this phone can run them: the files are in the app and there is room for them in memory.
     static var available: Bool {
@@ -85,7 +83,8 @@ actor HandReader {
     #if targetEnvironment(simulator)
     private var asked = 0
     init() throws {}
-    func use(_ pass: HandReaders.Pass) throws {}
+    private var folded = false
+    func use(_ pass: HandReaders.Pass, for boxes: Int) throws { folded = boxes >= HandReaders.worthFolding }
 
     func read(_ pass: HandReaders.Pass, gray: Data, width: Int, height: Int) async throws -> [Answer] {
         struct Reply: Decodable { let text: String, conf: Double }
@@ -93,7 +92,7 @@ actor HandReader {
         asked += 1
         let name = folder.appendingPathComponent("ask-\(ProcessInfo.processInfo.processIdentifier)-\(asked)"), reply = name.appendingPathExtension("reply")
         try gray.write(to: name.appendingPathExtension("gray"))
-        let ask: [String: Any] = ["width": width, "height": height, "most": pass.most, "addOns": pass.addOns]
+        let ask: [String: Any] = ["width": width, "height": height, "most": pass.most, "addOns": pass.addOns, "fold": folded]
         try JSONSerialization.data(withJSONObject: ask).write(to: name.appendingPathExtension("json"), options: .atomic)
         while !FileManager.default.fileExists(atPath: reply.path) { try await Task.sleep(nanoseconds: 20_000_000) }
         defer { try? FileManager.default.removeItem(at: reply) }
@@ -106,15 +105,14 @@ actor HandReader {
     init() throws {
         guard let folder = HandReaders.folder else { throw EngineError.failed("the readers are not in the app") }
         self.folder = folder
-        let roomy = os_proc_available_memory() > HandReaders.memoryForSpeed
         reader = try CardReader(model: folder, fixed: folder.appendingPathComponent("fixed.json"))
-        reader.waiting = roomy ? 1 : 0
+        reader.waiting = 1
         reader.mayGoOn = { OnScreen.now.here }
     }
 
-    func use(_ pass: HandReaders.Pass) async throws {
+    func use(_ pass: HandReaders.Pass, for boxes: Int) async throws {
         try await onScreen {
-            try reader.use(pass.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: folder.appendingPathComponent($0.key), half: true), share: $0.value) })
+            try reader.use(pass.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: folder.appendingPathComponent($0.key), half: true), share: $0.value) }, fold: boxes >= HandReaders.worthFolding)
         }
     }
 
@@ -135,13 +133,8 @@ actor HandReader {
     }
 
     func read(_ pass: HandReaders.Pass, gray: Data, width: Int, height: Int) async throws -> [Answer] {
-        var out: [Answer] = []
-        for start in stride(from: 0, to: gray.count, by: width * height) {
-            let picture = [UInt8](gray[start ..< start + width * height])
-            let a = try await onScreen { try reader.read(picture, width: width, height: height, most: pass.most) }
-            out.append(Answer(text: a.text, sure: a.sure))
-        }
-        return out
+        let pictures = stride(from: 0, to: gray.count, by: width * height).map { [UInt8](gray[$0 ..< $0 + width * height]) }
+        return try await onScreen { try reader.read(pictures, width: width, height: height, most: pass.most) }.map { Answer(text: $0.text, sure: $0.sure) }
     }
     #endif
 }
@@ -188,14 +181,14 @@ final class OnScreen {
 // MARK: - Over a whole scan
 
 struct HandBoxes: Decodable { let boxes: [[Int]] }
-struct HandUnsettled: Decodable { let boxes: [[Int]], check: [[Int]] }
+struct HandUnsettled: Decodable { let boxes: [[Int]], tally: [[Int]], copy: [[Int]], rowCopy: [[Int]] }
 struct HandPictures: Decodable { let width: Int, height: Int, gray: String }
 struct HandCards: Decodable {
     let cards: [ScanCard]
     let detail: [Detail]?
     /// One box, for checking: `ReadBox` and `BoxAnswer` in src/lib/reader-rules.ts.
     struct Detail: Codable {
-        let card: String, row: Int, reads: [String: [Double]], tally: [Double]?, copy: String, rowCopy: String
+        let card: String, row: Int, reads: [String: [Double]], tally: [Double]?, copy: String?, rowCopy: String
         let value: Int, why: String?, sure: Double
     }
 }
@@ -203,7 +196,7 @@ struct HandCards: Decodable {
 extension Engine {
     /// Has every box of the scan read by the handwriting readers, and gives the cards back with their numbers and only the boxes a person has to see left to check.
     func handReading() async throws -> [ScanCard] {
-        let all: HandBoxes = try await call("handStart", params: ["fast": HandReaders.fast])
+        let all: HandBoxes = try await call("handStart", params: [String: String]())
         guard !all.boxes.isEmpty else { return try await (call("handFinish", params: [String: String]()) as HandCards).cards }
         // The phone would lock itself long before it is done.
         UIApplication.shared.isIdleTimerDisabled = true
@@ -212,14 +205,13 @@ extension Engine {
         let began = Date()
         await OnScreen.shared.wait()
         let reader = try await Task.detached(priority: .userInitiated) { try HandReader() }.value
-        // Work done and to do, in readings. How many boxes need the other readers and the checks is not known at first: usually one in six, and half.
-        let fast = HandReaders.fast, first = fast ? Array(HandReaders.first.prefix(1)) : HandReaders.first, rest = fast ? Array(HandReaders.first.suffix(1)) : HandReaders.rest
-        var done = 0, others = all.boxes.count / (fast ? 10 : 6), checked = fast ? 0 : all.boxes.count / 2
+        // Work done and to do, in readings. How many boxes need the other readers and the checks is not known at first: usually one in ten, and as much again as one reader on every box.
+        var done = 0, others = all.boxes.count / 10, checks = all.boxes.count
         func run(_ passes: [HandReaders.Pass], over boxes: [[Int]]) async throws {
             guard !boxes.isEmpty else { return }
             for pass in passes {
-                try await reader.use(pass)
-                let parts = stride(from: 0, to: boxes.count, by: 8).map { Array(boxes[$0 ..< min($0 + 8, boxes.count)]) }
+                try await reader.use(pass, for: boxes.count)
+                let parts = stride(from: 0, to: boxes.count, by: HandReaders.together).map { Array(boxes[$0 ..< min($0 + HandReaders.together, boxes.count)]) }
                 func pictures(_ part: [[Int]]) async throws -> HandPictures { try await call("handPictures", params: ["kind": pass.picture, "boxes": part] as [String: Any]) }
                 // The next pictures are made while these are read: the reading is the graphics chip's work, the pictures are not.
                 var coming = Task { try await pictures(parts[0]) }
@@ -232,16 +224,18 @@ extension Engine {
                     let reads: [[Any]] = zip(part, answers).map { [$0[0], $0[1], $1.text, $1.sure] }
                     let _: EngineAck = try await call("handReads", params: ["reader": pass.reader, "reads": reads] as [String: Any])
                     done += part.count
-                    readersProgress(done, of: all.boxes.count * first.count + others * rest.count + checked * HandReaders.checks.count, stage: "hand")
+                    readersProgress(done, of: all.boxes.count * HandReaders.first.count + others * HandReaders.rest.count + checks, stage: "hand")
                 }
             }
         }
-        try await run(first, over: all.boxes)
+        try await run(HandReaders.first, over: all.boxes)
         let unsettled: HandUnsettled = try await call("handUnsettled", params: [String: String]())
         others = unsettled.boxes.count
-        checked = unsettled.check.count
-        try await run(rest, over: unsettled.boxes)
-        try await run(HandReaders.checks, over: unsettled.check)
+        checks = unsettled.tally.count + unsettled.copy.count + unsettled.rowCopy.count
+        try await run(HandReaders.rest, over: unsettled.boxes)
+        try await run([HandReaders.tallies], over: unsettled.tally)
+        try await run([HandReaders.copy], over: unsettled.copy)
+        try await run([HandReaders.copyRow], over: unsettled.rowCopy)
         #if DEBUG
         // What every reader said about every box, for checking the app against the tests.
         let finished: HandCards = try await call("handFinish", params: ["detail": true])
@@ -301,17 +295,18 @@ enum ReaderTiming {
         let reader = try CardReader(model: glm, fixed: glm.appendingPathComponent("fixed.json"))
         await note(String(format: "loaded in %.1f s", -t.timeIntervalSinceNow))
         let n = Int(ProcessInfo.processInfo.environment["PICTURES"] ?? "") ?? 24
-        for pass in HandReaders.first + HandReaders.rest.suffix(1) + HandReaders.checks {
+        for pass in HandReaders.first + HandReaders.rest.suffix(1) + [HandReaders.tallies, HandReaders.copy, HandReaders.copyRow] {
             let file = folder.appendingPathComponent("new-\(pass.picture)")
             guard let data = try? Data(contentsOf: file.appendingPathExtension("json")) else { continue }
             let set = try JSONDecoder().decode(PictureSet.self, from: data), gray = try Data(contentsOf: file.appendingPathExtension("gray"), options: .mappedIfSafe), size = set.width * set.height
-            try reader.use(pass.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: glm.appendingPathComponent($0.key), half: true), share: $0.value) })
+            try reader.use(pass.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: glm.appendingPathComponent($0.key), half: true), share: $0.value) }, fold: true)
             for waiting in [0, 1, 0, 1] {
                 reader.waiting = waiting; Memory.peakMemory = 0; t = Date()
                 var said: [[String: Any]] = []
-                for i in 0 ..< min(n, set.keys.count) {
-                    let a = try reader.read([UInt8](gray[i * size ..< (i + 1) * size]), width: set.width, height: set.height, most: pass.most)
-                    said.append(["key": set.keys[i], "text": a.text, "conf": a.sure])
+                for start in stride(from: 0, to: min(n, set.keys.count), by: HandReaders.together) {
+                    let part = start ..< min(start + HandReaders.together, n, set.keys.count)
+                    let answers = try reader.read(part.map { [UInt8](gray[$0 * size ..< ($0 + 1) * size]) }, width: set.width, height: set.height, most: pass.most)
+                    for (i, a) in zip(part, answers) { said.append(["key": set.keys[i], "text": a.text, "conf": a.sure]) }
                 }
                 try JSONSerialization.data(withJSONObject: said).write(to: out.appendingPathComponent("\(pass.reader)-\(waiting).json"))
                 await note(String(format: "%@ waiting %d: %.3f s a picture, most memory %.2f GB, heat %d", pass.reader, waiting, -t.timeIntervalSinceNow / Double(said.count), Double(Memory.peakMemory) / 1e9, ProcessInfo.processInfo.thermalState.rawValue))

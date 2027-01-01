@@ -19,10 +19,10 @@ export interface ReadBox {
   row: number;
   /** `clean2` and `count` always; the other eight only when `settled` says no. */
   reads: Partial<Record<Reader, Reading>>;
-  /** Read with the written number covered. Needed in every box. */
+  /** Read with the written number covered. Null where that changes nothing (`checksFor`). */
   tally: Reading | null;
-  /** What the untuned reader copies from the box, and from the whole row. */
-  copy: string;
+  /** What the untuned reader copies from the box, and from the whole row. Null: not copied, nobody doubts the number (`checksFor`). */
+  copy: string | null;
   rowCopy: string;
   /** A row where the volunteer writes the thing's name. */
   writeIn: boolean;
@@ -37,8 +37,6 @@ export interface ReadBox {
    * 74 of 740 wrong where the vote had 105 (31 December 2026).
    */
   faint?: boolean;
-  /** Read the fast way: `clean2`, and `count` only where that one is not sure (`askSecond`). No votes, no checks. */
-  fast?: boolean;
   /** How many things the words in a write-in row come to ("tape 2, a cup" is 3), and how many are named (2). */
   things?: number;
   named?: number;
@@ -83,6 +81,20 @@ export function empty(b: ReadBox): boolean {
 }
 export const EMPTY_SURE = 0.98;
 
+/**
+ * What is still worth reading after the first two readers. Where both are very
+ * sure of a number, its tallies are counted and nothing is copied: on the 4,125
+ * test boxes the same numbers come out and the same single mistake gets past a
+ * person; 19 right numbers are no longer shown to one. Where both are very sure
+ * there is nothing, no check can change that. A write-in row is always copied,
+ * for its words.
+ */
+export function checksFor(b: ReadBox, writeInRow: boolean): { tally: boolean; copy: boolean; rowCopy: boolean } {
+  if (empty(b)) return { tally: false, copy: false, rowCopy: false };
+  const sure = settled(b);
+  return { tally: !sure || get(b, "clean2")[0] > 0, copy: !sure, rowCopy: !sure || writeInRow };
+}
+
 function surest(b: ReadBox, who: readonly Reader[]): number {
   const weight = new Map<number, number>();
   for (const r of who) { const [v, sure] = get(b, r); weight.set(v, (weight.get(v) ?? 0) + Math.max(sure, 0.01)); }
@@ -91,27 +103,8 @@ function surest(b: ReadBox, who: readonly Reader[]): number {
   return best;
 }
 
-/**
- * The fast way, for a phone: a quarter of the readings. On the 3,717 test boxes
- * 83 are wrong before a person looks, 81 with all the readers. But nobody looks
- * for sums, notes and tallies, so after a person 11 are still wrong (181 off in
- * all) and not 1 (1 off). The person sees 259 boxes, not 429 (31 December 2026).
- */
-const FAST_SURE = 0.98;
-/** A person sees the boxes more doubtful than this, the most doubtful first. 0.01 showed 143 and left 22 wrong. */
-const FAST_DOUBT = 0.003;
-export const askSecond = (b: ReadBox): boolean => get(b, "clean2")[1] < FAST_SURE;
-
-/** The surer of the two, and the doubt: all of it where they give two numbers. */
-function fastReading(b: ReadBox): { value: number; doubt: number } {
-  const a = get(b, "clean2"), c = b.reads.count ?? a, best = a[1] >= c[1] ? a : c;
-  return { value: best[0], doubt: a[0] === c[0] ? 1 - best[1] : 1 };
-}
-
 export function answer(b: ReadBox): number {
-  if (b.slash) return 0;
-  if (b.fast) return fastReading(b).value;
-  if (empty(b)) return 0;
+  if (b.slash || empty(b)) return 0;
   if (settled(b) || b.faint) return get(b, "clean2")[0];
   let v = surest(b, VOTE);
   if (v >= 1000) { // never believed: the readers that say less decide
@@ -175,9 +168,9 @@ function onlyStrokes(t: string, ours: number): boolean {
 
 /** Signs that a person must look, however sure the readers are. */
 function mustSee(b: ReadBox, ours: number): Why | null {
-  const t = cleanCopy(b.copy), [c, sure] = b.tally ?? [0, 0], s = String(ours);
+  const [c, sure] = b.tally ?? [0, 0], s = String(ours), t = b.copy === null ? s : cleanCopy(b.copy);
   if (isNote(t) || isSum(cleanCopy(b.rowCopy))) return "sum or note";
-  if (!b.writeIn && hasWord(b.copy)) return "word";
+  if (!b.writeIn && hasWord(b.copy ?? "")) return "word";
   if (ours > 0 && allDigits(t) && t.length === s.length + 1 && t.endsWith(s) && t[0] !== "1") return "a digit in front"; // "~10" copied 210
   if (ours === 1 && c >= 5 && c !== 6 && sure >= 0.9) return "one with tallies";
   if (c >= 5 && c <= 15 && ours > 0 && c !== ours && c !== ours + 5 && sure >= 0.99) return "tallies do not fit";
@@ -188,7 +181,7 @@ function mustSee(b: ReadBox, ours: number): Why | null {
 
 /** Tallies in the box, or writing that is not a number. */
 function looksLikeTallies(b: ReadBox, ours: number): boolean {
-  const t = cleanCopy(b.copy), [c, sure] = b.tally ?? [0, 0], digits = digitsOf(t);
+  const t = cleanCopy(b.copy ?? ""), [c, sure] = b.tally ?? [0, 0], digits = digitsOf(t);
   const written = b.writeIn ? cleanCopy(b.rowCopy).replace(/^[\s\S]*?write[- ]?in\)?\s*:?/i, "") : "";
   return onlyStrokes(t, ours) || !digits || /[A-Za-z]{2,}/.test(written)
     || (ours === 0 && c >= 2 && sure >= 0.9) || (ours > 0 && c > 0 && c !== ours && sure >= 0.99)
@@ -199,7 +192,7 @@ function looksLikeTallies(b: ReadBox, ours: number): boolean {
 
 /** Specks, dashes, a lone stroke, a longer copy than our number. */
 function looksLikeAMark(b: ReadBox, ours: number): boolean {
-  const t = cleanCopy(b.copy), digits = digitsOf(t);
+  const t = cleanCopy(b.copy ?? ""), digits = digitsOf(t);
   return /^\d{1,2}\s*\.\s*$/.test(t) || digits.length >= String(ours).length + 2 || ((ours === 11 || ours === 111) && /^1+$/.test(digits))
     || (ours === 0 && /[1-9]/.test(t)) || (ours === 1 && /^[1Il|/\\'.\-]$/.test(t));
 }
@@ -228,18 +221,12 @@ const FAINT_DOUBT = 0.45;
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
-  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : b.fast ? 1 - fastReading(b).doubt : 1 - doubt(b, settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
+  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
   let always = 0;
   boxes.forEach((b, i) => {
     if (values[i] === 0 && b.things) { // "paint roller" and no number: the sheets count one of each thing
       out[i] = { value: b.things, why: "word", sure: 0 };
       always++;
-      return;
-    }
-    if (b.fast) {
-      if (values[i]! > 0 && (b.named ?? 0) > 1) { out[i]!.why = "sum or note"; always++; return; }
-      const d = b.slash ? 0 : fastReading(b).doubt;
-      if (d > FAST_DOUBT) line.push({ i, doubt: d });
       return;
     }
     if (empty(b)) return;
@@ -259,7 +246,7 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
     if ((looksLikeTallies(b, v) && d > 0.005) || ((looksLikeAMark(b, v) || twoRows) && d > 0.02)) line.push({ i, doubt: doubt(b, VOTE, v) });
   });
   line.sort((a, b) => b.doubt - a.doubt);
-  for (const { i } of line.slice(0, Math.max(0, MOST_SHOWN - always))) out[i]!.why ??= boxes[i]!.fast ? "readers disagree" : "tally or mark";
+  for (const { i } of line.slice(0, Math.max(0, MOST_SHOWN - always))) out[i]!.why ??= "tally or mark";
   return out;
 }
 

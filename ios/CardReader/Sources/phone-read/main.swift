@@ -20,28 +20,28 @@ while !args.isEmpty {
     }
 }
 let waiting = Int(ProcessInfo.processInfo.environment["WAITING"] ?? "") ?? 1   // as on a phone with memory to spare; 0: as on one without
+let fold = ProcessInfo.processInfo.environment["FOLD"] == "1"   // the add-ons put into the model's own weights
 if plain.first == "--serve" {
-    struct Ask: Decodable { let width: Int, height: Int, most: Int, addOns: [String: Float] }
+    struct Ask: Decodable { let width: Int, height: Int, most: Int, addOns: [String: Float], fold: Bool? }
     let folder = URL(fileURLWithPath: plain[1]), readers = URL(fileURLWithPath: plain[2]), files = FileManager.default
     let reader = try CardReader(model: readers, fixed: readers.appendingPathComponent("fixed.json"))
     reader.waiting = waiting
-    var using: [String: Float]?, read = 0
+    var using: ([String: Float], Bool)?, read = 0
     print("ready")
     while true {
         let asks = ((try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
         if asks.isEmpty { usleep(10_000); continue }
         for file in asks {
             let ask = try JSONDecoder().decode(Ask.self, from: Data(contentsOf: file)), name = file.deletingPathExtension(), picture = name.appendingPathExtension("gray")
-            if using != ask.addOns {
-                try reader.use(ask.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: readers.appendingPathComponent($0.key), half: true), share: $0.value) })
-                using = ask.addOns
+            let put = ask.fold ?? fold
+            if using == nil || using! != (ask.addOns, put) {
+                try reader.use(ask.addOns.sorted { $0.key < $1.key }.map { (try AddOn(folder: readers.appendingPathComponent($0.key), half: true), share: $0.value) }, fold: put)
+                using = (ask.addOns, put)
                 print("\(read) read, now", ask.addOns.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: " + "))
             }
             let gray = [UInt8](try Data(contentsOf: picture)), size = ask.width * ask.height
-            let answers: [[String: Any]] = try stride(from: 0, to: gray.count, by: size).map {
-                let a = try reader.read(Array(gray[$0 ..< $0 + size]), width: ask.width, height: ask.height, most: ask.most)
-                return ["text": a.text, "conf": a.sure]
-            }
+            let answers: [[String: Any]] = try reader.read(stride(from: 0, to: gray.count, by: size).map { Array(gray[$0 ..< $0 + size]) }, width: ask.width, height: ask.height, most: ask.most)
+                .map { ["text": $0.text, "conf": $0.sure] }
             read += answers.count
             try JSONSerialization.data(withJSONObject: answers).write(to: name.appendingPathExtension("reply"), options: .atomic)
             try files.removeItem(at: file); try files.removeItem(at: picture)
@@ -66,7 +66,7 @@ if check {
     }
 }
 t = Date()
-try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) })
+try reader.use(loras.map { (try AddOn(folder: URL(fileURLWithPath: $0.0), half: half), share: $0.1) }, fold: fold)
 print(String(format: "reader put in in %.2f s", -t.timeIntervalSinceNow))
 most("reader in")
 let set = try JSONDecoder().decode(Set_.self, from: Data(contentsOf: URL(fileURLWithPath: pics + ".json")))
@@ -84,10 +84,12 @@ if check {
         print("stopped at step \(at):", stopped, "| the same again:", again.text == whole.text && again.sure == whole.sure)
     }
 }
-for i in 0 ..< n where keys?.contains(set.keys[i]) ?? true {
-    let a = try reader.read([UInt8](bytes[i * size ..< (i + 1) * size]), width: set.width, height: set.height, most: most)
-    out.append(["key": set.keys[i], "text": a.text, "conf": a.sure, "tokens": a.tokens])
-    if i == 0 || (i + 1) % max(1, n / 20) == 0 { print(String(format: "%d of %d, %.0f s", i + 1, n, -t.timeIntervalSinceNow)) }
+let together = Int(ProcessInfo.processInfo.environment["TOGETHER"] ?? "") ?? 8, which = (0 ..< n).filter { keys?.contains(set.keys[$0]) ?? true }
+for start in stride(from: 0, to: which.count, by: together) {
+    let part = Array(which[start ..< min(start + together, which.count)])
+    let answers = try reader.read(part.map { [UInt8](bytes[$0 * size ..< ($0 + 1) * size]) }, width: set.width, height: set.height, most: most)
+    for (i, a) in zip(part, answers) { out.append(["key": set.keys[i], "text": a.text, "conf": a.sure, "tokens": a.tokens]) }
+    if start / together % max(1, which.count / together / 20) == 0 { print(String(format: "%d of %d, %.0f s", out.count, which.count, -t.timeIntervalSinceNow)) }
 }
 try JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: plain[2]))
 most("reading")

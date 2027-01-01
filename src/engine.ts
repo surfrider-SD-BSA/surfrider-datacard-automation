@@ -59,9 +59,9 @@ import {
   type PairingProblem,
 } from "./lib/register";
 import * as pictures from "./lib/reader-pictures";
-import { askSecond,
+import {
   answer,
-  empty,
+  checksFor,
   readCleanup,
   readNumber,
   settled,
@@ -715,15 +715,15 @@ const PICTURES = {
   copyrow: (c: pictures.RowCut) => pictures.copyPicture(c, true),
 };
 
-/** Start the readers on this scan: every box they are to read, as [card, row]. `fast`: see `askSecond`. */
-function handStart(params: { fast?: boolean }) {
+/** Start the readers on this scan: every box they are to read, as [card, row]. */
+function handStart() {
   state.hand = null;
   state.handBoxes.clear();
   for (const card of state.cards) {
     for (const cell of card.cells) {
       if (!cell.rowCut) throw new Error("the scan was read without its rows");
       state.handBoxes.set(`${card.cardNumber}:${cell.row}`, {
-        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: "", rowCopy: "", writeIn: false, unfound: !!cell.unfound, faint: !cell.hasValue, fast: !!params.fast,
+        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: null, rowCopy: "", writeIn: false, unfound: !!cell.unfound, faint: !cell.hasValue,
       });
     }
   }
@@ -756,14 +756,14 @@ function handReads(params: { reader: Reader | "tallycount" | "copy" | "copyrow";
 
 /**
  * After the first two readers: the boxes they do not settle, which the other
- * eight read (not the `faint` ones, those are the first two's alone), and those the tallies are counted and the writing copied of, which
- * is every box that is not `empty`.
- * The fast way, after the first reader: the boxes it is not sure of, for the second.
+ * eight read (not the `faint` ones, those are the first two's alone), and the
+ * boxes for each check (`checksFor`).
  */
 function handUnsettled() {
   const all = [...state.handBoxes.values()], at = (b: ReadBox) => [Number(b.card), b.row];
-  if (all[0]?.fast) return { boxes: all.filter(askSecond).map(at), check: [] };
-  return { boxes: all.filter((b) => !settled(b) && !b.faint).map(at), check: all.filter((b) => !empty(b)).map(at) };
+  const need = all.map((b) => checksFor(b, WRITE_IN_ROWS.has(b.row)));
+  const check = Object.fromEntries((["tally", "copy", "rowCopy"] as const).map((k) => [k, all.filter((_, i) => need[i]![k]).map(at)]));
+  return { boxes: all.filter((b) => !settled(b) && !b.faint).map(at), ...check };
 }
 
 /**
