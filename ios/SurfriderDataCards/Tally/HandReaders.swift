@@ -93,7 +93,7 @@ enum HandReaders {
     }
     /// Why the Neural Engine is not used, if it is not.
     nonisolated(unsafe) private(set) static var noEngine: String?
-    private static let roomNeeded: Int64 = 4_000_000_000, readyKey = "readersReadyFor"
+    private static let roomNeeded: Int64 = 5_000_000_000, readyKey = "readersReadyFor"
 
     /// What iOS makes of the files is kept among the app's caches, 3 GB. It does not clear away what an app closed in the
     /// middle of it leaves there, as much again each time, nor what was made for the app before an update. Called before
