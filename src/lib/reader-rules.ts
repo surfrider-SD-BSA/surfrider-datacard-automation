@@ -51,7 +51,7 @@ const DOUBT: readonly Reader[] = ["marks", "full", "hard", "bigrow", "soup", "cr
 const TALLY: readonly Reader[] = ["more", "count", "marks", "full", "hard", "bigrow", "soup"];
 const SURE = 0.995;
 /** Most boxes a person is asked to look at per cleanup; notes and strong disagreements come on top. */
-export const MOST_SHOWN = 50;
+export const MOST_SHOWN = 40;
 
 const get = (b: ReadBox, r: Reader): Reading => {
   const v = b.reads[r];
