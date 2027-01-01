@@ -51,9 +51,11 @@ enum HandReaders {
     /// It is shown no blank paper either: of 185 such pictures 6 were read differently, and the same numbers came out of the test cleanups.
     static let large = Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .ink), larger = Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .noPaper, onGraphics: true)
     /// Paper is never left out of the copies: "Foam balls 10+" lost its "+" without it.
+    /// It is left out of the tallies, which then nearly all fit the engine's smallest size: on the 3,717 test boxes every number
+    /// stayed the same, and 6 mistakes get past a person instead of 7 (1 January 2027).
     /// The tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
     /// Which boxes each is for: `checksFor` in src/lib/reader-rules.ts.
-    static let tallies = Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1], look: .noFiller)
+    static let tallies = Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1], look: .noPaper)
     static let copy = Pass(reader: "copy", picture: "copy", addOns: [:], most: 24, look: .noFiller), copyRow = Pass(reader: "copyrow", picture: "copyrow", addOns: [:], most: 48, look: .whole)
 
     /// Pictures read at a time.

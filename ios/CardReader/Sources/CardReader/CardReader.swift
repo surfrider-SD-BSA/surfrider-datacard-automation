@@ -266,10 +266,10 @@ public final class CardReader {
     }
 
     /// The Neural Engine takes pictures of set sizes: the room left over is filled with the least even of the squares left out.
-    private func filled(_ squares: [Int32], _ gray: [UInt8], width: Int, height: Int) -> [Int32] {
+    private func filled(_ squares: [Int32], _ gray: [UInt8], width: Int, height: Int, little: Bool) -> [Int32] {
         guard onEngine else { return squares }
         let all = width * height / 784
-        guard let size = Eyes.size(for: squares.count, of: all).map({ $0 / 4 }), size < all else { return (0 ..< all).map(Int32.init) }
+        guard let size = Eyes.size(for: squares.count, of: all, little: little).map({ $0 / 4 }), size < all else { return (0 ..< all).map(Int32.init) }
         let has = Set(squares), n = 28, across = width / n
         let spread = { (k: Int) -> Int in
             var low = UInt8.max, high = UInt8.min
@@ -282,7 +282,7 @@ public final class CardReader {
 
     /// The squares of a picture the model is shown.
     private func shown(_ gray: [UInt8], width: Int, height: Int, look: Look) -> [Int32] {
-        filled(Self.squares(gray, width: width, height: height, over: look.most), gray, width: width, height: height)
+        filled(Self.squares(gray, width: width, height: height, over: look.most), gray, width: width, height: height, little: look == .noPaper)
     }
 
     private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, look: Look, guesses: [[[Int32]]] = []) throws -> [Answer] {
@@ -299,7 +299,7 @@ public final class CardReader {
             }
             let gh = height / 14, gw = width / 14, shown = pictures.map { self.shown($0, width: width, height: height, look: look) }
             if onEngine, let eyes = model.eyes {
-                eyes.only(for: width * height / 784)
+                eyes.only(for: width * height / 784, little: look == .noPaper)
                 let answers = try engineReads(eyes, prompt, pictures, shown: shown, width: width, height: height, most: most, guesses: guesses)
                 try failure.check()
                 return answers
