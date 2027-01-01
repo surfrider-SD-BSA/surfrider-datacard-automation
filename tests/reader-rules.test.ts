@@ -213,6 +213,8 @@ describe("what a person looks at", () => {
     expect(readCleanup([b(1, { things: 1, named: 1 })])[0]).toMatchObject({ value: 1, why: null });
     expect(readCleanup([b(0, { things: 2, named: 2 })])[0]).toMatchObject({ value: 2, why: "word" });
     expect(readCleanup([b(0, {})])[0]).toMatchObject({ value: 0, why: null });
+    const light = (v: number, sure: number) => readCleanup([b(v, { reads: { clean2: [v, sure], count: [v, sure] } })])[0]!.why;
+    expect([light(0, 0.85), light(0, 0.75), light(2, 0.85)]).toEqual([null, "tally or mark", "tally or mark"]); // light marks that are fairly surely nothing
     const words = Array.from({ length: MOST_SHOWN }, () => b(0, { things: 1, named: 1 })), tally = { ...b(5, {}), copy: "5", reads: { clean2: [5, 0.9], count: [5, 0.9] } } as ReadBox;
     expect(readCleanup([tally])[0]!.why).toBe("tally or mark");
     expect(readCleanup([...words, tally]).at(-1)!.why).toBe(null);

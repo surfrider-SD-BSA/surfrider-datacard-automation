@@ -15,6 +15,7 @@ DOUBT = ("marks", "full", "hard", "bigrow", "soup", "crowd", "soup4")
 TALLY = ("more", "count", "marks", "full", "hard", "bigrow", "soup")
 SURE, CAP = 0.995, 40
 FAINT_SHOW, FAINT_LINE = 0.45, 0.01
+NOTHING_THERE = 0.2  # light marks the first two readers call nothing: no look up to this
 AGAIN_ASK, AGAIN_SURE = 0.0025, 0.99  # the second look at light pencil (1 Jan 2027)
 WORTH_A_LOOK = 0.02  # tallies and odd marks the readers are surer of are not shown
 
@@ -189,7 +190,7 @@ def cleanup(boxes):
             if d > FAINT_SHOW:
                 if (second_look(b, o[k]) or 0) < AGAIN_SURE:
                     why[k] = "readers disagree"
-            elif d > FAINT_LINE:
+            elif d > FAINT_LINE and (o[k] > 0 or d > NOTHING_THERE):
                 line.append((d, k))
             continue
         d = share(b["reads"], DOUBT, o[k])
