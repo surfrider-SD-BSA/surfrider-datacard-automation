@@ -13,7 +13,7 @@ import odd
 VOTE = ("more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2")
 DOUBT = ("marks", "full", "hard", "bigrow", "soup", "crowd", "soup4")
 TALLY = ("more", "count", "marks", "full", "hard", "bigrow", "soup")
-SURE, CAP = 0.995, 50
+SURE, CAP = 0.995, 40
 FAINT_SHOW, FAINT_LINE = 0.45, 0.01
 
 
