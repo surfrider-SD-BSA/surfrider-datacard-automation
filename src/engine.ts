@@ -782,7 +782,7 @@ function handOpen() {
   return { boxes: [...state.handBoxes.values()].filter((b) => !settled(b) && !b.faint && !agreed(b)).map((b) => [Number(b.card), b.row]) };
 }
 
-/** After those and the checks: the ones the last of the six can still change (`askLast`). */
+/** After those and the tallies: the ones the last of the six can still change (`askLast`). Before the copies, which can only make them fewer. */
 function handLast() {
   return { boxes: [...state.handBoxes.values()].filter((b) => !settled(b) && !b.faint && !agreed(b) && askLast(b)).map((b) => [Number(b.card), b.row]) };
 }
