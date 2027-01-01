@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answer, askSecond, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+import { agreed, answer, askSecond, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
 
 const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks"];
 let row = 0;
@@ -37,10 +37,24 @@ describe("from the readers to a number", () => {
     expect(readCleanup([{ ...b([0, 0.998]), things: 2 }])[0]).toEqual({ value: 2, why: "word", sure: 0 });
   });
 
+  it("asks a third reader, and the other six only when it does not agree", () => {
+    const b = (full?: Reading): ReadBox => ({ card: "1", row: 1, reads: { clean2: [14, 0.985], count: [14, 0.999], ...(full && { full }) }, tally: [0, 0.9], copy: "14", rowCopy: "", writeIn: false });
+    expect([b([14, 0.98]), b([14, 0.979]), b([11, 0.999]), b()].map(agreed)).toEqual([true, false, false, false]);
+    const [out] = readCleanup([b([14, 0.98])]);
+    expect([out!.value, out!.why]).toEqual([14, null]);
+    for (const open of [b([14, 0.979]), b([11, 0.999]), b()]) expect(() => answer(open)).toThrow(/has not read/); // never a guess from three that do not agree
+    expect(why({ ...b([14, 0.99]), copy: "14+" })).toBe("sum or note"); // the checks still count
+  });
+
   it("checks a box only as far as a check could change something", () => {
     const b = (clean2: Reading, count: Reading, unfound = false): ReadBox => ({ card: "1", row: 1, reads: { clean2, count }, tally: null, copy: null, rowCopy: "", writeIn: false, unfound });
-    expect(checksFor(b([14, 0.999], [14, 0.999]), false)).toEqual({ tally: true, copy: false, rowCopy: false });
-    expect(checksFor(b([14, 0.999], [14, 0.999]), true)).toEqual({ tally: true, copy: false, rowCopy: true });
+    expect(checksFor(b([9, 0.999], [9, 0.999]), false)).toEqual({ tally: true, copy: false, rowCopy: false });
+    expect(checksFor(b([14, 0.999], [14, 0.999]), false)).toEqual({ tally: false, copy: false, rowCopy: false });
+    expect(checksFor(b([14, 0.999], [14, 0.999]), true)).toEqual({ tally: false, copy: false, rowCopy: true });
+    const light = (x: Reading, y: Reading) => checksFor({ ...b(x, y), faint: true }, false);
+    expect(light([14, 0.95], [14, 0.96])).toEqual({ tally: true, copy: false, rowCopy: false });
+    expect(light([14, 0.94], [14, 0.96])).toEqual({ tally: true, copy: true, rowCopy: false });
+    expect(light([14, 0.99], [12, 0.99])).toEqual({ tally: true, copy: true, rowCopy: false });
     expect(checksFor(b([0, 0.999], [0, 0.999]), false)).toEqual({ tally: false, copy: false, rowCopy: false });
     expect(checksFor(b([14, 0.9], [14, 0.999]), false)).toEqual({ tally: true, copy: true, rowCopy: true });
     expect(checksFor(b([0, 0.985], [0, 0.985], true), true)).toEqual({ tally: false, copy: false, rowCopy: false });

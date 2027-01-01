@@ -66,6 +66,7 @@ import {
   readCleanup,
   readNumber,
   settled,
+  agreed,
   linesDown,
   slashes,
   type BoxAnswer,
@@ -761,15 +762,20 @@ function handSecond() {
 }
 
 /**
- * After the first two readers: the boxes they do not settle, which the other
- * seven read (not the `faint` ones, those are the first two's alone), and the
- * boxes for each check (`checksFor`).
+ * After the first two readers: the boxes they do not settle, which a third reads
+ * (not the `faint` ones, those are the first two's alone), and the boxes for each
+ * check (`checksFor`).
  */
 function handUnsettled() {
   const all = [...state.handBoxes.values()], at = (b: ReadBox) => [Number(b.card), b.row];
   const need = all.map((b) => checksFor(b, WRITE_IN_ROWS.has(b.row)));
   const check = Object.fromEntries((["tally", "copy", "rowCopy"] as const).map((k) => [k, all.filter((_, i) => need[i]![k]).map(at)]));
   return { boxes: all.filter((b) => !settled(b) && !b.faint).map(at), ...check };
+}
+
+/** After the third: the boxes it does not agree on, which the other six read. */
+function handOpen() {
+  return { boxes: [...state.handBoxes.values()].filter((b) => !settled(b) && !b.faint && !agreed(b)).map((b) => [Number(b.card), b.row]) };
 }
 
 /**
@@ -973,6 +979,7 @@ const METHODS: Record<string, (params: any) => unknown | Promise<unknown>> = {
   handPictures,
   handReads,
   handUnsettled,
+  handOpen,
   handFinish,
   export: exportWorkbook,
   reset,

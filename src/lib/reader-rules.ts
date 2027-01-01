@@ -17,7 +17,7 @@ export type Reading = readonly [value: number, sure: number];
 export interface ReadBox {
   card: string;
   row: number;
-  /** `clean2` always, `count` unless `askSecond` says no, the other seven only when `settled` says no. */
+  /** `clean2` always, `count` unless `askSecond` says no, `full` only when `settled` says no, and the other six only when `agreed` says no too. */
   reads: Partial<Record<Reader, Reading>>;
   /** Read with the written number covered. Null where that changes nothing (`checksFor`). */
   tally: Reading | null;
@@ -55,7 +55,7 @@ const SURE = 0.995;
 export const MOST_SHOWN = 40;
 
 const get = (b: ReadBox, r: Reader): Reading => {
-  const v = b.reads[r];
+  const v = b.reads[r] ?? (r !== "clean2" && r !== "count" && r !== "full" && agreed(b) ? [b.reads.clean2![0], lowest(b)] as const : undefined);
   if (!v) throw new Error(`card ${b.card} row ${b.row}: reader ${r} has not read this box`);
   return v;
 };
@@ -84,6 +84,23 @@ export function settled(b: ReadBox): boolean {
   return a[0] === c[0] && Math.min(a[1], c[1]) >= SURE;
 }
 
+const THREE: readonly Reader[] = ["clean2", "count", "full"];
+const lowest = (b: ReadBox) => Math.min(...THREE.map((r) => b.reads[r]![1]));
+
+/**
+ * Not settled by the first two, but the third says the same number and all three
+ * are quite sure: the other six are not asked, and are taken to say the same, as
+ * sure as the least sure of the three. That is 6 in 10 of the boxes that are not
+ * settled. The same numbers come out on the 4,125 test boxes and on 13 whole
+ * cleanups, and no more mistakes get past a person; from 0.9 two more did
+ * (31 December 2026).
+ */
+export function agreed(b: ReadBox): boolean {
+  const v = b.reads.clean2?.[0];
+  return THREE.every((r) => b.reads[r]?.[0] === v) && lowest(b) >= AGREED;
+}
+const AGREED = 0.98;
+
 /**
  * Nothing written, and nobody need look again: neither the other readers nor a
  * person. Only for a row that the search for light pencil offered, a quarter of
@@ -97,18 +114,25 @@ export function empty(b: ReadBox): boolean {
 export const EMPTY_SURE = 0.98;
 
 /**
- * What is still worth reading after the first two readers. Where both are very
- * sure of a number, its tallies are counted and nothing is copied: on the 4,125
- * test boxes the same numbers come out and the same single mistake gets past a
- * person; 19 right numbers are no longer shown to one. Where both are very sure
- * there is nothing, no check can change that. The whole row is copied to find
- * the sum beside a number ("50+" read as 50), so not where both say the same
- * number under 10. A write-in row is always copied, for its words.
+ * What is still worth reading after the first two readers. Each thing left out
+ * was left out on the 4,125 test boxes and on 13 whole cleanups, and the same
+ * numbers come out and no more mistakes get past a person (31 December 2026).
+ *
+ * - Very sure of a number: nothing is copied. Its tallies are counted under 10;
+ *   the count is not compared with a larger number beyond 15 (`mustSee`), and
+ *   from 10 on it found nothing.
+ * - Very sure there is nothing: no check can change that.
+ * - Light pencil or tallies only (`faint`) and both say the same: not copied.
+ * - The whole row is copied to find the sum beside a number ("50+" read as 50),
+ *   so not where both say the same number under 10, nor for light pencil. A
+ *   write-in row always is, for its words.
+ *
+ * Where three agree (`agreed`) the copies stay: one of them found a 115 read as 50.
  */
 export function checksFor(b: ReadBox, writeInRow: boolean): { tally: boolean; copy: boolean; rowCopy: boolean } {
   if (empty(b)) return { tally: false, copy: false, rowCopy: false };
-  const sure = settled(b), a = get(b, "clean2"), c = get(b, "count"), small = a[0] === c[0] && a[0] < 10 && Math.min(a[1], c[1]) >= 0.95;
-  return { tally: !sure || a[0] > 0, copy: !sure, rowCopy: !(sure || small) || writeInRow };
+  const sure = settled(b), a = get(b, "clean2"), c = get(b, "count"), same = a[0] === c[0] && Math.min(a[1], c[1]) >= 0.95;
+  return { tally: !sure || (a[0] > 0 && a[0] < 10), copy: !sure && !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
 }
 
 function surest(b: ReadBox, who: readonly Reader[]): number {

@@ -33,13 +33,14 @@ enum HandReaders {
 
     /// The first reads every box, the second every one but the surely empty. Where they agree and are both very sure, no other reader is needed.
     static let first = Pass(reader: "clean2", picture: "row", addOns: ["clean": 0.5, "crowdf": 0.5]), second = Pass(reader: "count", picture: "tallies", addOns: ["count": 1])
-    /// These read the other boxes, about one in six.
+    /// Reads the boxes those two do not settle, about one in six.
+    static let third = Pass(reader: "full", picture: "row", addOns: ["full": 1])
+    /// These read the ones the third does not agree on either, or not surely.
     static let rest = [
+        Pass(reader: "crowd", picture: "row", addOns: ["crowd": 1]),
         Pass(reader: "more", picture: "tallies", addOns: ["more": 1]),
         Pass(reader: "marks", picture: "tallies", addOns: ["marks": 1]),
-        Pass(reader: "full", picture: "row", addOns: ["full": 1]),
         Pass(reader: "hard", picture: "row", addOns: ["hard": 1]),
-        Pass(reader: "crowd", picture: "row", addOns: ["crowd": 1]),
         Pass(reader: "soup", picture: "row", addOns: ["full": 0.5, "hard": 0.5]),
         Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1]),
     ]
@@ -56,8 +57,8 @@ enum HandReaders {
 
     static let folder = Bundle.main.url(forResource: "readers", withExtension: nil)?.appendingPathComponent("glm")
 
-    /// The most memory a reading was seen to take, 2.8 GB, and some to spare.
-    private static let memoryNeeded = 3_200_000_000
+    /// The most memory a reading was seen to take on an iPhone 16, 3.45 GB, and some to spare.
+    private static let memoryNeeded = 3_700_000_000
 
     /// Whether this phone can run them: the files are in the app and there is room for them in memory.
     static var available: Bool {
@@ -193,6 +194,9 @@ struct HandCards: Decodable {
 }
 
 extension Engine {
+    /// Where the time of the last reading went, a line for each reader (READER_TIMING writes it down).
+    static var handTimes: [String] = []
+
     /// Has every box of the scan read by the handwriting readers, and gives the cards back with their numbers and only the boxes a person has to see left to check.
     func handReading() async throws -> [ScanCard] {
         let all: HandBoxes = try await call("handStart", params: [String: String]())
@@ -202,14 +206,19 @@ extension Engine {
         defer { UIApplication.shared.isIdleTimerDisabled = false }
 
         let began = Date()
+        var timed: [String] = []
+        defer { Self.handTimes = timed }
         await OnScreen.shared.wait()
         let reader = try await Task.detached(priority: .userInitiated) { try HandReader() }.value
         // Work done and to do, in readings. How many boxes need the other readers and the checks is not known at first: usually one in ten, and as much again as one reader on every box.
-        var done = 0, second = all.boxes.count, others = all.boxes.count / 10, checks = all.boxes.count
+        var done = 0, second = all.boxes.count, third = all.boxes.count / 10, others = all.boxes.count / 20, checks = all.boxes.count
         func run(_ passes: [HandReaders.Pass], over boxes: [[Int]]) async throws {
             guard !boxes.isEmpty else { return }
             for pass in passes {
+                var t = Date(), pictured = 0.0, reading = 0.0
+                func lap() -> Double { defer { t = Date() }; return -t.timeIntervalSinceNow }
                 try await reader.use(pass, for: boxes.count)
+                let ready = lap()
                 let parts = stride(from: 0, to: boxes.count, by: HandReaders.together).map { Array(boxes[$0 ..< min($0 + HandReaders.together, boxes.count)]) }
                 func pictures(_ part: [[Int]]) async throws -> HandPictures { try await call("handPictures", params: ["kind": pass.picture, "boxes": part] as [String: Any]) }
                 // The next pictures are made while these are read: the reading is the graphics chip's work, the pictures are not.
@@ -217,14 +226,17 @@ extension Engine {
                 defer { coming.cancel() }
                 for (i, part) in parts.enumerated() {
                     let made = try await coming.value
+                    pictured += lap()
                     if i + 1 < parts.count { coming = Task { try await pictures(parts[i + 1]) } }
                     guard let gray = Data(base64Encoded: made.gray), gray.count == made.width * made.height * part.count else { throw EngineError.failed("the boxes' pictures did not arrive whole") }
                     let answers = try await reader.read(pass, gray: gray, width: made.width, height: made.height)
+                    reading += lap()
                     let reads: [[Any]] = zip(part, answers).map { [$0[0], $0[1], $1.text, $1.sure] }
                     let _: EngineAck = try await call("handReads", params: ["reader": pass.reader, "reads": reads] as [String: Any])
                     done += part.count
-                    readersProgress(done, of: all.boxes.count + second + others * HandReaders.rest.count + checks, stage: "hand")
+                    readersProgress(done, of: all.boxes.count + second + third + others * HandReaders.rest.count + checks, stage: "hand")
                 }
+                timed.append(String(format: "%@: %d boxes, ready %.1f s, waiting for pictures %.1f s, reading %.1f s", pass.reader, boxes.count, ready, pictured, reading))
             }
         }
         try await run([HandReaders.first], over: all.boxes)
@@ -232,10 +244,14 @@ extension Engine {
         second = asked.boxes.count
         try await run([HandReaders.second], over: asked.boxes)
         let unsettled: HandUnsettled = try await call("handUnsettled", params: [String: String]())
-        others = unsettled.boxes.count
+        third = unsettled.boxes.count
+        others = third / 2
         checks = unsettled.tally.count + unsettled.copy.count + unsettled.rowCopy.count
-        try await run(HandReaders.rest, over: unsettled.boxes)
+        try await run([HandReaders.third], over: unsettled.boxes)
+        let open: HandBoxes = try await call("handOpen", params: [String: String]())
+        others = open.boxes.count
         try await run([HandReaders.tallies], over: unsettled.tally)
+        try await run(HandReaders.rest, over: open.boxes)   // the first of them is the reader that counted the tallies
         try await run([HandReaders.copy], over: unsettled.copy)
         try await run([HandReaders.copyRow], over: unsettled.rowCopy)
         #if DEBUG
@@ -247,7 +263,7 @@ extension Engine {
         #else
         let finished: HandCards = try await call("handFinish", params: [String: String]())
         #endif
-        print("handwriting: \(all.boxes.count) boxes, \(others) for every reader, \(Int(-began.timeIntervalSinceNow)) s")
+        print("handwriting: \(all.boxes.count) boxes, \(third) for a third reader, \(others) for every one, \(Int(-began.timeIntervalSinceNow)) s")
         return finished.cards
     }
 }
@@ -289,6 +305,7 @@ enum ReaderTiming {
                 }
                 let boxes = result.cards.flatMap { c in c.cells.map { ["card": c.cardNumber, "row": $0.row, "value": $0.prefill?.value ?? -1, "why": $0.prefill?.why ?? ""] as [String: Any] } }
                 try JSONSerialization.data(withJSONObject: boxes).write(to: out.appendingPathComponent("boxes.json"))
+                Engine.handTimes.forEach(note)
                 note("scan: \(result.cards.count) cards, \(boxes.count) boxes, \(Int(-began.timeIntervalSinceNow)) s, most memory \(gb(Memory.peakMemory)), heat \(ProcessInfo.processInfo.thermalState.rawValue)")
             } else {
                 try await Task.detached(priority: .userInitiated) { try await pictures() }.value
