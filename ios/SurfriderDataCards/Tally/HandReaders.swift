@@ -143,15 +143,6 @@ enum HandReaders {
         #endif
     }
 
-    /// Whether there is memory for the graphics chip's layers beside the files the Neural Engine has in use.
-    static var roomForBoth: Bool {
-        #if targetEnvironment(simulator)
-        return false
-        #else
-        return os_proc_available_memory() > memoryNeeded
-        #endif
-    }
-
     #if targetEnvironment(simulator)
     /// MLX does not run in the simulator. For testing the app there, a folder that `phone-read --serve` on the Mac watches does the reading.
     static let standIn = ProcessInfo.processInfo.environment["HAND_READERS_FOLDER"].map { URL(fileURLWithPath: $0) }
@@ -342,12 +333,11 @@ extension Engine {
         readersProgress(0, of: 1, stage: "ready")
         let engine = await HandReaders.engine.value, noEngine = HandReaders.noEngine
         #endif
-        let first = try await Task.detached(priority: .userInitiated) { try HandReader(engine: engine) }.value
+        let reader = try await Task.detached(priority: .userInitiated) { try HandReader(engine: engine) }.value
         // Work done and to do, in readings. How many boxes need the other readers and the checks is not known at first: usually one in ten, and as much again as one reader on every box.
         var done = 0, second = all.boxes.count, third = all.boxes.count / 10, others = all.boxes.count / 20, checks = all.boxes.count
         /// Gives back the boxes that were left unread.
-        @discardableResult func run(_ passes: [HandReaders.Pass], over boxes: [[Int]], with reader: HandReader? = nil) async throws -> [[Int]] {
-            let reader = reader ?? first
+        @discardableResult func run(_ passes: [HandReaders.Pass], over boxes: [[Int]]) async throws -> [[Int]] {
             guard !boxes.isEmpty else { return [] }
             var unread: [[Int]] = []
             for pass in passes {
@@ -391,26 +381,11 @@ extension Engine {
         others = open.boxes.count
         try await run([HandReaders.tallies], over: unsettled.tally)
         try await run(HandReaders.rest, over: open.boxes)   // the first of them is the reader that counted the tallies
-        let last: HandBoxes = try await call("handLast", params: [String: String]())
-        let large = try await run([HandReaders.large], over: last.boxes)
-        // The graphics chip reads the large pictures while the Neural Engine copies, where the phone has the memory for both.
-        var aside: Task<Void, Error>?
-        if engine != nil, !large.isEmpty, HandReaders.roomForBoth {
-            aside = Task {
-                let other = try await Task.detached(priority: .userInitiated) { try HandReader(engine: nil) }.value
-                try await run([HandReaders.larger], over: large, with: other)
-            }
-        }
-        defer { aside?.cancel() }
         try await run([HandReaders.copy], over: unsettled.copy)
         try await run([HandReaders.copyRow], over: unsettled.rowCopy)
-        // If that failed, they are read once more by themselves.
-        do { if let aside { try await aside.value } else { try await run([HandReaders.larger], over: large) } } catch {
-            guard aside != nil else { throw error }
-            timed.append("both chips at once: \(error)")
-            try await run([HandReaders.larger], over: large)
-        }
-        timed.append(String(format: "off the screen %d times, %.0f s; %@", OnScreen.now.left - left, OnScreen.shared.waited - waited, await first.trouble.map { "Neural Engine given up: " + $0 } ?? noEngine.map { "no Neural Engine: " + $0 } ?? "no trouble"))
+        let last: HandBoxes = try await call("handLast", params: [String: String]())
+        try await run([HandReaders.larger], over: run([HandReaders.large], over: last.boxes))
+        timed.append(String(format: "off the screen %d times, %.0f s; %@", OnScreen.now.left - left, OnScreen.shared.waited - waited, await reader.trouble.map { "Neural Engine given up: " + $0 } ?? noEngine.map { "no Neural Engine: " + $0 } ?? "no trouble"))
         #if DEBUG
         // What every reader said about every box, for checking the app against the tests.
         let finished: HandCards = try await call("handFinish", params: ["detail": true])
