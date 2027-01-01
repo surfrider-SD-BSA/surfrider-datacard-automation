@@ -37,6 +37,14 @@ describe("from the readers to a number", () => {
     expect(readCleanup([{ ...b([0, 0.998]), things: 2 }])[0]).toEqual({ value: 2, why: "word", sure: 0 });
   });
 
+  it("takes the first reader's word for a number it is as good as certain of", () => {
+    const b = (clean2: Reading, count?: Reading): ReadBox => ({ card: "1", row: 1, reads: { clean2, ...(count && { count }) }, tally: [0, 0.9], copy: "14", rowCopy: "", writeIn: false });
+    expect([b([14, 0.9999]), b([14, 0.9998]), b([0, 0.9999])].map(askSecond)).toEqual([false, true, true]);
+    expect(settled(b([14, 0.9999]))).toBe(true);
+    expect(readCleanup([b([14, 0.9999])])).toEqual(readCleanup([b([14, 0.9999], [14, 0.9999])]));
+    expect(() => answer(b([14, 0.9998]))).toThrow(/has not read/);
+  });
+
   it("asks a third reader, and the other six only when it does not agree", () => {
     const b = (full?: Reading): ReadBox => ({ card: "1", row: 1, reads: { clean2: [14, 0.985], count: [14, 0.999], ...(full && { full }) }, tally: [0, 0.9], copy: "14", rowCopy: "", writeIn: false });
     expect([b([14, 0.98]), b([14, 0.979]), b([11, 0.999]), b()].map(agreed)).toEqual([true, false, false, false]);
