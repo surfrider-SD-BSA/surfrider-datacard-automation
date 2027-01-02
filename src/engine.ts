@@ -808,6 +808,13 @@ function handFinish(params: { detail?: boolean }) {
   ]);
   for (const b of boxes) b.slash = nothing.has(`${sideOf(b)}:${b.row}`);
   for (const b of boxes) {
+    const n = answer(b), cut = cellOf(b).rowCut!;
+    b.nextDoor = n > 0 && ([1, -1] as const).some((side) => {
+      const other = state.handBoxes.get(`${b.card}:${b.row + side}`);
+      return !!other && answer(other) === n && pictures.numberNextDoor(cut, side, b.tally?.[0]);
+    });
+  }
+  for (const b of boxes) {
     if (!WRITE_IN_ROWS.has(b.row)) continue;
     const cut = cellOf(b).rowCut!;
     b.beside = pictures.writtenBeside(cut);
