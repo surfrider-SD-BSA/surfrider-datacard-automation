@@ -11,6 +11,11 @@ function box(value: number, sure: number, other: Partial<Record<Reader, Reading>
 const why = (b: ReadBox) => readCleanup([b])[0]!.why;
 
 describe("from the readers to a number", () => {
+  it("shows an empty ordinary row with words written in it, and not one that has its number", () => {
+    const light = (v: number, beside: boolean) => box(v, 0.999, {}, { faint: true, beside, copy: null, rowCopy: "Fragments entire cork" });
+    expect([light(0, true), light(0, false), light(2, true)].map(why)).toEqual(["word", null, null]);
+  });
+
   it("takes the digits of what was read, four at the most", () => { expect(["12", " 7 ", "", "0.5", "12345", "a", "x²"].map(readNumber)).toEqual([12, 7, 0, 5, 1234, 0, 0]); });
 
   it("asks nobody else when the first two are very sure of the same number", () => {
@@ -224,6 +229,11 @@ describe("what a person looks at", () => {
 
   it("shows a number that is the next row's own, however sure the readers are", () => {
     expect([true, false].map((nextDoor) => why(box(17, 0.999, {}, { nextDoor })))).toEqual(["readers disagree", null]);
+  });
+
+  it("shows a box that the scan cuts through, and not a light one that is surely empty", () => {
+    expect([17, 0].map((v) => why(box(v, 0.999, {}, { cutOff: true })))).toEqual(["readers disagree", "readers disagree"]);
+    expect(why(box(0, 0.999, {}, { cutOff: true, faint: true }))).toBe(null);
   });
 
   it("sees one number written over two rows", () => {

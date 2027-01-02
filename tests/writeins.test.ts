@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanWriteIn, darkened, thingsIn, withoutHeading, WRITE_IN_ROWS, writeInItems, writeInRegion, readsWords } from "../src/lib/writeins";
+import { hasOwnWord, cleanWriteIn, darkened, thingsIn, withoutHeading, WRITE_IN_ROWS, writeInItems, writeInRegion, readsWords } from "../src/lib/writeins";
 
 // What Apple Vision read in real write-in rows (out/exp/writein/v40.json, 18 Dec).
 describe("cleanWriteIn", () => {
@@ -82,5 +82,15 @@ describe("writeInItems", () => {
     expect(readsWords({ writeIn: {}, hasValue: true })).toBe(true);
     expect(readsWords({ writeIn: {}, hasValue: false })).toBe(false);
     expect(readsWords({ hasValue: true, rowCut: {} })).toBe(false);
+  });
+});
+
+describe("hasOwnWord", () => {
+  it("finds what a volunteer wrote in an ordinary row", () => {
+    for (const t of ["Fragments entire work", "Diapers Med patch I", "Toothpicks / Floss ribbon", "Plastic Bottles 3 gbss bottles", "Rope Does thread round?\n1 yard = 1 piece"]) expect(hasOwnWord(t), t).toBe(true);
+  });
+
+  it("does not take the card's own print for it, misread or cut at the edge, nor strokes", () => {
+    for (const t of ["", "Plastic Food Wrappers", "Large Foam\nFragments\nlarger than a dime", "Tampons / Applicaters", "ubber & Latex TOTAL", "Cigar Tips lll HH", "```markdown\nOther (write-in):\n```", "$\\textcircled{1}$ Wipes"]) expect(hasOwnWord(t), t).toBe(false);
   });
 });
