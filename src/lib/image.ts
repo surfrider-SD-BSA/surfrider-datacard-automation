@@ -400,6 +400,13 @@ export function bannerInkDepth(img: GrayImage): number {
  * The threshold is taken from the page's own paper level and contrast, since
  * scans vary from white to distinctly gray and phone captures are paler still --
  * see `bannerInkDepth`.
+ *
+ * A banner is some 50 rows deep. The line between two rows of the table is one
+ * to three, and a scanner set to black and white prints it solid, so there it
+ * inks as much of its row as a banner does. Every one of them counted as a
+ * banner out of place, and 11 of the 15 black and white fronts of Fiesta Island
+ * (5 Jul 2025) were refused though they lay exactly right. So what is thinner
+ * than `THINNEST_BANNER` is not one.
  */
 export function bannerRows(
   img: GrayImage,
@@ -418,8 +425,17 @@ export function bannerRows(
     for (let x = x0; x < x1; x++) if (img.data[off + x]! < ink) dark++;
     out[y - y0] = dark > span * 0.5 ? 1 : 0;
   }
+  for (let from = 0; from < out.length; ) {
+    let to = from;
+    while (to < out.length && out[to] === out[from]) to++;
+    if (out[from] && to - from < THINNEST_BANNER) out.fill(0, from, to);
+    from = to;
+  }
   return out;
 }
+
+/** In rows. The lines of the table are 1 to 3 deep, and a tilted one up to twice that. */
+const THINNEST_BANNER = 8;
 
 /** Intersection over union of two binary masks. */
 export function maskOverlap(a: Uint8Array, b: Uint8Array): number {

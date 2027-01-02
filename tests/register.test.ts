@@ -231,6 +231,15 @@ describe("banner overlap", () => {
     expect(bannerOverlap(pale, TARGETS.front)).toBeGreaterThan(MIN_BANNER_OVERLAP);
   });
 
+  // Fiesta Island, 5 Jul 2025: a scanner set to black and white. 11 fronts were refused.
+  it("does not take the table's own lines for banners where the scanner made them solid black", () => {
+    const data = Uint8Array.from(CARD.data, (v) => (v < 230 ? 0 : 255));
+    const page = { width: WIDTH, height: HEIGHT, data };
+    expect(bannerOverlap(page, TARGETS.front)).toBeGreaterThan(0.9);
+    expect(registerAgainstBestSide(scanOf(page, { dy: 9, skew: 0.5 }), TARGETS, 1).trusted).toBe(true);
+    expect(bannerOverlap(scanOf(page, { dy: ROW_PITCH }), TARGETS.front)).toBeLessThan(MIN_BANNER_OVERLAP);
+  });
+
   it("is an intersection over union, so an all-ink mask does not pass", () => {
     const solid = new Uint8Array(200).fill(1);
     const sparse = new Uint8Array(200);
