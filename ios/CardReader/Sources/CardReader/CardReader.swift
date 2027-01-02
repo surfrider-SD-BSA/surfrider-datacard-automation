@@ -219,7 +219,7 @@ public final class CardReader {
         /// too, 39 mistakes got past a person on the 13 cleanups instead of 38.
         case lightAgain
         /// `noFiller`, but first without the squares that are all but one even shade (`nearBlank`), and then as `noFiller` where the
-        /// reader is not sure. For the copies in which only a plus sign is looked for: of 2,441 such copies of 13 cleanups the
+        /// reader is not sure. For the copies in which only a plus sign is looked for: of 3,694 such copies of 17 cleanups the
         /// same signs were found, and what the quick look reads of a "10+" it is at most 0.66 sure of.
         case plusAgain
         /// For large pictures on the Neural Engine, which takes half of one: without the blank paper, a little darker than
