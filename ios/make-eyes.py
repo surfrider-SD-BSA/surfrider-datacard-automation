@@ -33,8 +33,9 @@ from coremltools.models.utils import MultiFunctionDescriptor, save_multifunction
 
 PIECES, WORDS, RANK = [448, 640, 768, 1040], [192, 320], 64
 # The chip has 2 MB of fast memory for one step, and larger tables go through the phone's slow memory. Those of 1040 pieces are
-# 2.1 MB and more, so the pieces stay in these parts all the way, which are the same sums and give the same numbers to the
-# last digit, in a fifth less time. Nearly all are multiples of 16: in two parts of 520 a file took ten times as long.
+# 2.1 MB and more, so the pieces stay in these parts all the way: the same sums, and the same numbers to the last digit. On an
+# iPhone 16 a file takes 60 ms instead of 68. Each part is a multiple of 16: with the attention in two parts of 520 a file took
+# ten times as long. The smaller sizes fit as they are, and parts only cost them time.
 PARTS = {1040: [256, 256, 256, 272]}
 source = Path(sys.argv[1])
 out = (
