@@ -11,6 +11,15 @@ function box(value: number, sure: number, other: Partial<Record<Reader, Reading>
 const why = (b: ReadBox) => readCleanup([b])[0]!.why;
 
 describe("from the readers to a number", () => {
+  it("takes N/A in the box for nothing found, and asks nobody", () => {
+    // As read on a card of December 2024; the other readers see strokes in it.
+    const na = (copy: string, rest: Partial<ReadBox> = {}) => box(114, 0.47, { count: [0, 0.37], marks: [4, 0.5] }, { copy, ...rest });
+    for (const t of ["N/A", "n/a", "N / A", "$ N/A $"]) expect(readCleanup([na(t)])[0], t).toEqual({ value: 0, why: null, sure: 1 });
+    expect(why(na("114"))).not.toBe(null);
+    expect(why(na("N/A 3"))).not.toBe(null);
+    expect(why(na("N/A", { writeIn: true, beside: true }))).toBe("word"); // something is written in the row all the same
+  });
+
   it("shows an empty ordinary row with words written in it, and not one that has its number", () => {
     const light = (v: number, beside: boolean) => box(v, 0.999, {}, { faint: true, beside, copy: null, rowCopy: "Fragments entire cork" });
     expect([light(0, true), light(0, false), light(2, true)].map(why)).toEqual(["word", null, null]);
