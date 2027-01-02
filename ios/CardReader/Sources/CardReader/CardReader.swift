@@ -67,6 +67,8 @@ public final class CardReader {
     public var waiting = 0
     /// Seconds the Neural Engine has worked so far.
     public var eyesTook: Double { chip.took }
+    /// How often it had to load a file for that, and the seconds that took.
+    public var loads: (files: Int, seconds: Double) { model.eyes?.loads ?? (0, 0) }
     private let chip = Chip()
 
     // Without `withError` a failure in MLX (no memory, or the graphics chip refused) would close the app; with it, it is thrown.
@@ -95,8 +97,8 @@ public final class CardReader {
     public static func isLarge(width: Int, height: Int) -> Bool { Eyes.size(for: width * height / 784, of: width * height / 784) == nil }
 
     /// Whether the Neural Engine can be shown everything that is written in a picture (`Look.ink`), however large it is.
-    public static func inkFits(_ gray: [UInt8], width: Int, height: Int) -> Bool {
-        let n = squares(gray, width: width, height: height, over: Look.ink.most).count, whole = width * height / 784
+    public static func inkFits(_ gray: [UInt8], width: Int, height: Int, look: Look = .ink) -> Bool {
+        let n = squares(gray, width: width, height: height, over: look.most).count, whole = width * height / 784
         return n < whole && Eyes.size(for: n, of: whole) != nil
     }
 
@@ -213,12 +215,21 @@ public final class CardReader {
         /// miscounted without the paper between them (2 more wrong in 220), but every answer that changed was one the
         /// reader was under 0.98 sure of.
         case unsureAgain
+        /// The same, but only really blank paper is left out (`blank`): for the reader of light pencil. With the faint paper out
+        /// too, 39 mistakes got past a person on the 13 cleanups instead of 38.
+        case lightAgain
         /// For large pictures on the Neural Engine, which takes half of one: without the blank paper, a little darker than
         /// in `noPaper`. Of 398 such pictures the answers were as good as from the whole one where the ink fits
         /// (`inkFits`, 217 of them), and worse where some of it had to be left out.
         case ink
+        /// The same without the faint paper, for those that only fit so. Only where the reader is then `sureEnough`: of 94 such
+        /// pictures 43 were, and each of those was read as the graphics chip reads it; of the others 11 were not.
+        case faintInk
 
-        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .noPaper, .unsureAgain: CardReader.blank; case .ink: 6 } }
+        /// For the large pictures of which the ink fits (`inkFits`).
+        public var ofInk: Bool { self == .ink || self == .faintInk }
+
+        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .noPaper, .lightAgain: CardReader.blank; case .unsureAgain: CardReader.faint; case .ink: 6; case .faintInk: 12 } }
     }
 
     /// Several pictures of one size. Each is looked at on its own; their answers are written side by side, a word of every
@@ -230,14 +241,20 @@ public final class CardReader {
         do {
             var all = try readNow(prompt, pictures, width: width, height: height, most: most, look: look, guesses: guesses)
             // Not where nothing was left out: it would say the same again.
-            let unsure = look == .unsureAgain ? all.indices.filter { all[$0].sure < Self.sureEnough && shown(pictures[$0], width: width, height: height, look: look).count < width * height / 784 } : []
+            let unsure = look == .unsureAgain || look == .lightAgain ? all.indices.filter { i in
+                guard all[i].sure < Self.surer else { return false }
+                let seen = shown(pictures[i], width: width, height: height, look: look).count
+                return seen < width * height / 784 && (all[i].sure < Self.sureEnough || seen < Self.squares(pictures[i], width: width, height: height, over: Self.blank).count)
+            } : []
             if !unsure.isEmpty {
-                for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, look: .whole)) { all[i] = a }
+                for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, look: .whole, within: look)) { all[i] = a }
             }
             return all
         } catch { letGo(); throw error }
     }
-    static let sureEnough = 0.98
+    public static let sureEnough = 0.98
+    /// The same where more than blank paper was left out (`faint`): without that a 2 was read as 3, 0.986 sure.
+    static let surer = 0.99
 
     /// Waits for what the chip still has in hand and forgets how it ended. iOS refuses work that is waiting when the app
     /// leaves the screen, and MLX keeps that refusal for whoever asks next, which would fail the next picture too.
@@ -248,6 +265,8 @@ public final class CardReader {
     /// Squares with no more than this between their lightest and darkest point are blank. The lightest pencil the app
     /// looks for is 14 darker than the paper.
     static let blank = 4
+    /// The same for a reader that looks again at the whole picture where it is not sure: more of the pictures then fit a smaller size of the Neural Engine's (the graphics chip takes any).
+    static let faint = 8
 
     /// The 28 x 28 squares the model is shown, in reading order: those with more than `most` between their lightest and
     /// darkest point, or all of them. What it is shown stays where it was.
@@ -266,10 +285,10 @@ public final class CardReader {
     }
 
     /// The Neural Engine takes pictures of set sizes: the room left over is filled with the least even of the squares left out.
-    private func filled(_ squares: [Int32], _ gray: [UInt8], width: Int, height: Int, little: Bool) -> [Int32] {
+    private func filled(_ squares: [Int32], _ gray: [UInt8], width: Int, height: Int, look: Look) -> [Int32] {
         guard onEngine else { return squares }
         let all = width * height / 784
-        guard let size = Eyes.size(for: squares.count, of: all, little: little).map({ $0 / 4 }), size < all else { return (0 ..< all).map(Int32.init) }
+        guard let size = Eyes.size(for: squares.count, of: all, look).map({ $0 / 4 }), size < all else { return (0 ..< all).map(Int32.init) }
         let has = Set(squares), n = 28, across = width / n
         let spread = { (k: Int) -> Int in
             var low = UInt8.max, high = UInt8.min
@@ -282,10 +301,10 @@ public final class CardReader {
 
     /// The squares of a picture the model is shown.
     private func shown(_ gray: [UInt8], width: Int, height: Int, look: Look) -> [Int32] {
-        filled(Self.squares(gray, width: width, height: height, over: look.most), gray, width: width, height: height, little: look == .noPaper)
+        filled(Self.squares(gray, width: width, height: height, over: look == .unsureAgain && !onEngine ? Self.blank : look.most), gray, width: width, height: height, look: look)
     }
 
-    private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, look: Look, guesses: [[[Int32]]] = []) throws -> [Answer] {
+    private func readNow(_ prompt: [Int32], _ pictures: [[UInt8]], width: Int, height: Int, most: Int, look: Look, within: Look? = nil, guesses: [[[Int32]]] = []) throws -> [Answer] {
         try withError { failure in
             // The chip is given the next layer while it works on this one, so it never stands still waiting to be asked. Not
             // all of them at once (`waiting`): every layer in hand holds memory.
@@ -299,7 +318,8 @@ public final class CardReader {
             }
             let gh = height / 14, gw = width / 14, shown = pictures.map { self.shown($0, width: width, height: height, look: look) }
             if onEngine, let eyes = model.eyes {
-                eyes.only(for: width * height / 784, little: look == .noPaper)
+                // The second look of `unsureAgain` keeps the files of the first: the next pictures need them, and loading them each time took the phone longer than they saved.
+                eyes.only(for: width * height / 784, within ?? look)
                 let answers = try engineReads(eyes, prompt, pictures, shown: shown, width: width, height: height, most: most, guesses: guesses)
                 try failure.check()
                 return answers
