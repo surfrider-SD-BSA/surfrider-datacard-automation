@@ -402,7 +402,9 @@ extension Engine {
         try await run([HandReaders.tallies], over: unsettled.tally)
         try await run(HandReaders.rest, over: open.boxes)   // the first of them is the reader that counted the tallies
         try await run([HandReaders.copy], over: unsettled.copy)
-        try await run([HandReaders.copyRow], over: unsettled.rowCopy)
+        let rows: HandBoxes = try await call("handRows", params: [String: String]())
+        checks += rows.boxes.count - unsettled.rowCopy.count
+        try await run([HandReaders.copyRow], over: rows.boxes)
         // Not while the Neural Engine copies: with the files of one chip and the layers of the other in memory an iPhone 16 had
         // 0.5 GB left for the app, and iOS closed it (1 January 2027).
         let last: HandBoxes = try await call("handLast", params: [String: String]())

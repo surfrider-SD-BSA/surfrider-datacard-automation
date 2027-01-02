@@ -63,6 +63,7 @@ import {
   answer,
   askLast,
   askAgain,
+  askRowCopy,
   askSecond,
   checksFor,
   readCleanup,
@@ -788,6 +789,11 @@ function handOpen() {
   return { boxes: [...state.handBoxes.values()].filter((b) => !settled(b) && !b.faint && !agreed(b)).map((b) => [Number(b.card), b.row]) };
 }
 
+/** After those and the copies of the numbers: the rows still to be copied (`askRowCopy`). */
+function handRows() {
+  return { boxes: [...state.handBoxes.values()].filter((b) => checksFor(b, WRITE_IN_ROWS.has(b.row)).rowCopy && askRowCopy(b, WRITE_IN_ROWS.has(b.row))).map((b) => [Number(b.card), b.row]) };
+}
+
 /** After those and the checks: the ones the last of the six can still change (`askLast`). */
 function handLast() {
   return { boxes: [...state.handBoxes.values()].filter((b) => !settled(b) && !b.faint && !agreed(b) && askLast(b)).map((b) => [Number(b.card), b.row]) };
@@ -1009,6 +1015,7 @@ const METHODS: Record<string, (params: any) => unknown | Promise<unknown>> = {
   handReads,
   handUnsettled,
   handOpen,
+  handRows,
   handLast,
   handFinish,
   export: exportWorkbook,
