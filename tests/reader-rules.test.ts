@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agreed, answer, askAgain, askLast, askSecond, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+import { agreed, answer, askAgain, askLast, askRowCopy, askSecond, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
 
 const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks"];
 let row = 0;
@@ -87,6 +87,28 @@ describe("from the readers to a number", () => {
       }
     }
     expect(without).toBeGreaterThan(300);
+  });
+
+  it("copies the row only where that could change the number or whether a person looks", () => {
+    let n = 1; const some = <T,>(of: readonly T[]) => of[(n = (n * 48271) % 2147483647) % of.length]!;
+    const values = [0, 1, 2, 5, 12, 50, 112, 1500], sures = [0.2, 0.5, 0.9, 0.97, 0.99, 0.999]; let without = 0;
+    for (let i = 0; i < 4000; i++) {
+      const b = box(some(values), some(sures), Object.fromEntries(ALL.filter(() => some([0, 1])).map((r) => [r, [some(values), some(sures)]])), { tally: [some([0, 0, 2, 7, 12]), some(sures)], copy: some(["", "1", "12", "17", "7+", "212", "50+", "?"]) });
+      const { bigrow, ...others } = b.reads;
+      if (askRowCopy({ ...b, reads: others }, false)) continue; // `bigrow` is not in yet
+      without++;
+      const [ours] = readCleanup([b]);
+      expect(ours!.why).not.toBeNull();
+      for (const rowCopy of ["Plastic bags 50+", "Straws 12", "4 or 5"]) {
+        const [other] = readCleanup([{ ...b, rowCopy }]);
+        expect(other!.value).toBe(ours!.value);
+        expect(other!.why).not.toBeNull();
+      }
+    }
+    expect(without).toBeGreaterThan(300);
+    expect(askRowCopy(box(1, 0.5, {}, { copy: "50+" }), true)).toBe(true); // a write-in row, for its words
+    // An empty row with words beside its box ("entire cork"): the copy is how they are found.
+    for (const copy of [null, "", "50+"]) for (const unfound of [true, false]) for (const sure of [0.5, 0.985, 0.999]) expect(askRowCopy(box(0, sure, {}, { copy, unfound, faint: true }), false)).toBe(true);
   });
 
   it("checks a box only as far as a check could change something", () => {

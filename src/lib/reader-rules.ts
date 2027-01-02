@@ -215,6 +215,24 @@ export function askLast(b: ReadBox): boolean {
   return !mustSee(b, ours) && !(doubt(b, DOUBT.filter((r) => r !== "bigrow"), ours) * (DOUBT.length - 1) / DOUBT.length > 0.2);
 }
 
+/**
+ * Whether the row of a box is still to be copied, of those `checksFor` names.
+ * Asked when the number in the box is copied and all the others but `bigrow` are
+ * in. Always for light pencil and for a box the first two settled: engine.ts has
+ * those copied for the words in them (`mayHoldWords`). Of the others, not where
+ * that copy is a note already, nor where the readers disagree so much that a person sees the box whichever number comes out and whatever
+ * `bigrow` says: the row is only searched for one more reason to ask them. One in
+ * five goes without it; on the 13 cleanups every number, every box shown and
+ * every reason is the same (1 January 2027).
+ */
+export function askRowCopy(b: ReadBox, writeInRow: boolean): boolean {
+  if (writeInRow) return true;
+  if (settled(b) || empty(b) || b.faint) return true;
+  if (b.copy !== null && isNote(cleanCopy(b.copy))) return false;
+  const who = DOUBT.filter((r) => r !== "bigrow"), said = [...BUT_LAST, "marks" as const].map((r) => get(b, r)[0]);
+  return ![...said, b.tally?.[0] ?? 0, -1].every((v) => doubt(b, who, v) * who.length / DOUBT.length > 0.2);   // -1: a number nobody else says
+}
+
 function surest(b: ReadBox, who: readonly Reader[]): number {
   const weight = new Map<number, number>();
   for (const r of who) { const [v, sure] = get(b, r); weight.set(v, (weight.get(v) ?? 0) + Math.max(sure, 0.01)); }
