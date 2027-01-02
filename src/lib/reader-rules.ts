@@ -223,8 +223,9 @@ export function askLast(b: ReadBox): boolean {
  */
 export function askRowCopy(b: ReadBox, writeInRow: boolean): boolean {
   if (writeInRow) return true;
+  if (settled(b) || empty(b)) return true;
   if (b.copy !== null && isNote(cleanCopy(b.copy))) return false;
-  if (settled(b) || b.faint || empty(b)) return true;
+  if (b.faint) return true;
   const who = DOUBT.filter((r) => r !== "bigrow"), said = [...BUT_LAST, "marks" as const].map((r) => get(b, r)[0]);
   return ![...said, b.tally?.[0] ?? 0, -1].every((v) => doubt(b, who, v) * who.length / DOUBT.length > 0.2);   // -1: a number nobody else says
 }
