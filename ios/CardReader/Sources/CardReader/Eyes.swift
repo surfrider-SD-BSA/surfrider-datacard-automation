@@ -19,18 +19,18 @@ final class Eyes {
     private let files: [URL]
     private static let eyes = 0 ..< 4, text = 4 ..< 8
     private var loaded: [String: MLModel] = [:]
+    private(set) var loads = (files: 0, seconds: 0.0)
     private var addOns: [[String: MLFeatureValue]] = []
     private var spare: [Int: [[String: MLMultiArray]]] = [:]   // room for what the text half is given, by its size, written anew for each look
 
     init(_ folder: URL) { files = ["eyes", "text"].flatMap { half in "abcd".map { "\(half)-\($0)" } }.map { folder.appendingPathComponent($0 + ".mlmodelc") } }
 
     /// The sizes in use for pictures of `whole` squares (four pieces each), blank paper and all. Not every one that would
-    /// do: each takes memory, and few of the wide pictures are as good as empty.
-    /// `little`: of pictures with so little in them that nearly all fit the smallest (the tallies); the largest are let go of then.
-    private static func sizes(of whole: Int, little: Bool = false) -> [Int] { whole * 4 <= 640 || little ? [448, 640] : [640, 768, 1040] }
+    /// do: each takes memory. The blank paper left out, all of them are of use; the tallies nearly all fit the smallest.
+    private static func sizes(of whole: Int, _ look: CardReader.Look = .whole) -> [Int] { whole * 4 <= 640 || look == .noPaper ? [448, 640] : look == .unsureAgain ? pieces : [640, 768, 1040] }
 
     /// The set size for `squares` squares of a picture that has `whole`.
-    static func size(for squares: Int, of whole: Int, little: Bool = false) -> Int? { (sizes(of: whole, little: little) + sizes(of: whole)).first { $0 >= squares * 4 } }
+    static func size(for squares: Int, of whole: Int, _ look: CardReader.Look = .whole) -> Int? { (sizes(of: whole, look) + sizes(of: whole)).first { $0 >= squares * 4 } }
 
     // MARK: The files
 
@@ -41,7 +41,8 @@ final class Eyes {
         let c = MLModelConfiguration()
         c.computeUnits = .cpuAndNeuralEngine
         c.functionName = name
-        let m = try MLModel(contentsOf: files[file], configuration: c)
+        let began = Date(), m = try MLModel(contentsOf: files[file], configuration: c)
+        loads = (loads.files + 1, loads.seconds - began.timeIntervalSinceNow)
         loaded[key] = m
         return m
     }
@@ -57,7 +58,7 @@ final class Eyes {
     }
 
     /// Each loaded file holds 0.1 GB of the phone's memory, which is not in the app's own count: the sizes not in use are let go of.
-    func only(for whole: Int, little: Bool) { for n in Self.pieces where !Self.sizes(of: whole, little: little).contains(n) { for f in Self.eyes { loaded["\(f)p\(n)"] = nil } } }
+    func only(for whole: Int, _ look: CardReader.Look) { for n in Self.pieces where !Self.sizes(of: whole, look).contains(n) { for f in Self.eyes { loaded["\(f)p\(n)"] = nil } } }
 
     func letGo() { loaded = [:]; addOns = [] }
 

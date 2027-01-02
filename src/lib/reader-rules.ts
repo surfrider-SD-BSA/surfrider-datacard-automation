@@ -61,7 +61,7 @@ export const MOST_SHOWN = 40;
 
 const get = (b: ReadBox, r: Reader): Reading => {
   const v = b.reads[r] ?? (r !== "clean2" && r !== "count" && r !== "full" && agreed(b) ? [b.reads.clean2![0], lowest(b)] as const
-    : r === "bigrow" && !askLast(b) ? [leading(b)[0], 0.5] as const : undefined);
+    : r === "bigrow" && !askLast(b) ? [leading(b)[0], 0.5] as const : r === "count" && certain(b) ? b.reads.clean2 : undefined);
   if (!v) throw new Error(`card ${b.card} row ${b.row}: reader ${r} has not read this box`);
   return v;
 };
@@ -72,20 +72,37 @@ export function readNumber(text: string): number {
 }
 
 /**
- * Whether the second reader looks at a box. Not at a row of the light-pencil
- * search that the first one is this sure is empty, four in five of them: over
- * 13 cleanups the same rows with a number are missed without it, and 51
- * mistakes get past a person instead of 53 (31 December 2026).
+ * A row of the light-pencil search that the first reader is this sure is empty,
+ * four in five of them: over 13 cleanups the same rows with a number are missed
+ * without the second, and 51 mistakes get past a person instead of 53
+ * (31 December 2026).
  */
-export function askSecond(b: ReadBox): boolean {
+function emptyAlone(b: ReadBox): boolean {
   const a = get(b, "clean2");
-  return !(b.unfound && a[0] === 0 && a[1] >= EMPTY_ALONE);
+  return !!b.unfound && a[0] === 0 && a[1] >= EMPTY_ALONE;
 }
 const EMPTY_ALONE = 0.998;
 
+/**
+ * The first reader is as good as certain of a number, as it is of 2 in 10: what
+ * it says stands for the second too. No number changes on 22,260 test rows, and
+ * no more mistakes get past a person. Not from any lower: from 0.9997 a box that
+ * is 65 off does (1 January 2027).
+ */
+function certain(b: ReadBox): boolean {
+  const a = b.reads.clean2;
+  return !!a && a[0] > 0 && a[1] >= CERTAIN;
+}
+const CERTAIN = 0.9999;
+
+/** Whether the second reader looks at a box. */
+export function askSecond(b: ReadBox): boolean {
+  return !emptyAlone(b) && !certain(b);
+}
+
 /** The first two readers agree and are both very sure: no other reader is needed. */
 export function settled(b: ReadBox): boolean {
-  if (!askSecond(b)) return false;
+  if (emptyAlone(b)) return false;
   const a = get(b, "clean2"), c = get(b, "count");
   return a[0] === c[0] && Math.min(a[1], c[1]) >= SURE;
 }
@@ -136,7 +153,7 @@ const AGREED = 0.98;
  * all empty ones; a box with plain ink in it has to be `settled`.
  */
 export function empty(b: ReadBox): boolean {
-  if (!askSecond(b)) return true;
+  if (emptyAlone(b)) return true;
   const a = get(b, "clean2"), c = get(b, "count");
   return !!b.unfound && a[0] === 0 && c[0] === 0 && Math.min(a[1], c[1]) >= EMPTY_SURE;
 }
@@ -150,6 +167,9 @@ export const EMPTY_SURE = 0.98;
  * - Very sure of a number: nothing is copied. Its tallies are counted under 10;
  *   the count is not compared with a larger number beyond 15 (`mustSee`), and
  *   from 10 on it found nothing.
+ * - As good as certain (`certain`): nothing at all. Without those counts the same
+ *   numbers come out, 45 mistakes get past a person instead of 46 on the 13
+ *   cleanups, and fewer right boxes are shown (1 January 2027).
  * - Very sure there is nothing: no check can change that.
  * - Light pencil or tallies only (`faint`) and both say the same: not copied.
  * - The whole row is copied to find the sum beside a number ("50+" read as 50),
@@ -161,7 +181,7 @@ export const EMPTY_SURE = 0.98;
 export function checksFor(b: ReadBox, writeInRow: boolean): { tally: boolean; copy: boolean; rowCopy: boolean } {
   if (empty(b)) return { tally: false, copy: false, rowCopy: false };
   const sure = settled(b), a = get(b, "clean2"), c = get(b, "count"), same = a[0] === c[0] && Math.min(a[1], c[1]) >= 0.95;
-  return { tally: !sure || (a[0] > 0 && a[0] < 10), copy: !sure && !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
+  return { tally: !certain(b) && (!sure || (a[0] > 0 && a[0] < 10)), copy: !sure && !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
 }
 
 const BUT_LAST = VOTE.filter((r) => r !== "bigrow");
@@ -323,7 +343,7 @@ const WORTH_A_LOOK = 0.02;
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
-  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, !askSecond(b) ? ["clean2"] : settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
+  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, emptyAlone(b) ? ["clean2"] : settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
   let always = 0;
   boxes.forEach((b, i) => {
     if (values[i] === 0 && b.things) { // "paint roller" and no number: the sheets count one of each thing

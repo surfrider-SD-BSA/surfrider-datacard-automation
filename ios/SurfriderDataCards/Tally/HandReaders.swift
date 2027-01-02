@@ -35,7 +35,7 @@ enum HandReaders {
     /// The first reads every box, the second every one but the surely empty. Where they agree and are both very sure, no other reader is needed.
     static let first = Pass(reader: "clean2", picture: "row", addOns: ["clean": 0.5, "crowdf": 0.5]), second = Pass(reader: "count", picture: "tallies", addOns: ["count": 1])
     /// Taught on light pencil: looks once more at such boxes, except the surely empty. It changes no number, only whether a person is asked (`askAgain` in src/lib/reader-rules.ts).
-    static let again = Pass(reader: "again", picture: "row", addOns: ["newrows": 0.5, "crowdf": 0.5])
+    static let again = Pass(reader: "again", picture: "row", addOns: ["newrows": 0.5, "crowdf": 0.5], look: .lightAgain)
     /// Reads the boxes those two do not settle, about one in six.
     static let third = Pass(reader: "full", picture: "row", addOns: ["full": 1])
     /// These read the ones the third does not agree on either, or not surely. They see the whole picture at once: most of these they would have to see again.
@@ -49,7 +49,7 @@ enum HandReaders {
     /// One more of those. Its pictures are too large for the Neural Engine, but without the blank paper most of them fit;
     /// what does not is for the graphics chip, which needs the memory the engine's files are in and so comes last of all.
     /// It is shown no blank paper either: of 185 such pictures 6 were read differently, and the same numbers came out of the test cleanups.
-    static let large = Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .ink), larger = Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .noPaper, onGraphics: true)
+    static let large = Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .ink), largeFaint = Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .faintInk), larger = Pass(reader: "bigrow", picture: "big", addOns: ["bigrow": 1], look: .noPaper, onGraphics: true)
     /// Paper is never left out of the copies: "Foam balls 10+" lost its "+" without it.
     /// It is left out of the tallies, which then nearly all fit the engine's smallest size: on the 3,717 test boxes every number
     /// stayed the same, and 6 mistakes get past a person instead of 7 (1 January 2027).
@@ -172,7 +172,7 @@ actor HandReader {
     #if targetEnvironment(simulator)
     private var asked = 0
     init(engine: URL?) throws {}
-    let eyesTook = 0.0, trouble: String? = nil
+    let eyesTook = 0.0, loads = (files: 0, seconds: 0.0), trouble: String? = nil
     private var folded = false
     func use(_ pass: HandReaders.Pass, for boxes: Int) throws { folded = boxes >= HandReaders.worthFolding }
 
@@ -197,6 +197,7 @@ actor HandReader {
     private var inUse: (pass: HandReaders.Pass, boxes: Int)?
     /// Seconds the Neural Engine has worked.
     var eyesTook: Double { reader.eyesTook }
+    var loads: (files: Int, seconds: Double) { reader.loads }
 
     /// `engine`: the files for the Neural Engine (`HandReaders.engine`).
     init(engine: URL?) throws {
@@ -238,7 +239,7 @@ actor HandReader {
 
     private func read(_ pass: HandReaders.Pass, _ pictures: [[UInt8]], width: Int, height: Int, guesses: [[[Int32]]]) async throws -> [Answer]? {
         func answers() async throws -> [Answer]? {
-            if pass.look == .ink, engine == nil { return nil }   // the graphics chip is shown more of them (`larger`)
+            if pass.look.ofInk, engine == nil { return nil }   // the graphics chip is shown more of them (`larger`)
             return try await onScreen { try reader.read(pictures, width: width, height: height, most: pass.most, look: pass.look, guesses: guesses) }.map { Answer(text: $0.text, sure: $0.sure) }
         }
         do { return try await answers() } catch {
@@ -256,12 +257,12 @@ actor HandReader {
     /// No answer for the pictures that are left to the graphics chip. `boxes`: the card and the row each is of.
     func read(_ pass: HandReaders.Pass, gray: Data, width: Int, height: Int, boxes: [[Int]]) async throws -> [Answer?] {
         let pictures = stride(from: 0, to: gray.count, by: width * height).map { [UInt8](gray[$0 ..< $0 + width * height]) }
-        let here = pictures.indices.filter { pass.look != .ink || CardReader.inkFits(pictures[$0], width: width, height: height) }
+        let here = pictures.indices.filter { !pass.look.ofInk || CardReader.inkFits(pictures[$0], width: width, height: height, look: pass.look) }
         guard !here.isEmpty else { return pictures.map { _ in nil } }
         let guesses = here.map { Labels.guesses(picture: pass.picture, row: boxes[$0][1], number: said[boxes[$0]] ?? "") }
         guard let answers = try await read(pass, here.map { pictures[$0] }, width: width, height: height, guesses: guesses) else { return pictures.map { _ in nil } }
         var all = [Answer?](repeating: nil, count: pictures.count)
-        for (i, a) in zip(here, answers) { all[i] = a; if said[boxes[i]] == nil { said[boxes[i]] = a.text } }
+        for (i, a) in zip(here, answers) where pass.look != .faintInk || a.sure >= CardReader.sureEnough { all[i] = a; if said[boxes[i]] == nil { said[boxes[i]] = a.text } }
         return all
     }
 }
@@ -356,7 +357,7 @@ extension Engine {
             var unread: [[Int]] = []
             for pass in passes {
                 var t = Date(), pictured = 0.0, reading = 0.0
-                let eyesBefore = await reader.eyesTook
+                let eyesBefore = await reader.eyesTook, loadsBefore = await reader.loads
                 func lap() -> Double { defer { t = Date() }; return -t.timeIntervalSinceNow }
                 try await reader.use(pass, for: boxes.count)
                 let ready = lap()
@@ -378,7 +379,8 @@ extension Engine {
                     done += reads.count
                     readersProgress(done, of: all.boxes.count + second + again + third + others * (HandReaders.rest.count + 1) + checks, stage: "hand")
                 }
-                timed.append(String(format: "%@: %d boxes, %d left, ready %.1f s, waiting for pictures %.1f s, reading %.1f s, of which the Neural Engine %.1f s", pass.reader, boxes.count, unread.count, ready, pictured, reading, await reader.eyesTook - eyesBefore))
+                let loads = await reader.loads
+                timed.append(String(format: "%@: %d boxes, %d left, ready %.1f s, waiting for pictures %.1f s, reading %.1f s, of which the Neural Engine %.1f s, and %d files loaded in %.1f s", pass.reader, boxes.count, unread.count, ready, pictured, reading, await reader.eyesTook - eyesBefore, loads.files - loadsBefore.files, loads.seconds - loadsBefore.seconds))
             }
             return unread
         }
@@ -404,7 +406,7 @@ extension Engine {
         // Not while the Neural Engine copies: with the files of one chip and the layers of the other in memory an iPhone 16 had
         // 0.5 GB left for the app, and iOS closed it (1 January 2027).
         let last: HandBoxes = try await call("handLast", params: [String: String]())
-        try await run([HandReaders.larger], over: run([HandReaders.large], over: last.boxes))
+        try await run([HandReaders.larger], over: run([HandReaders.largeFaint], over: run([HandReaders.large], over: last.boxes)))
         timed.append(String(format: "off the screen %d times, %.0f s; %@", OnScreen.now.left - left, OnScreen.shared.waited - waited, await reader.trouble.map { "Neural Engine given up: " + $0 } ?? noEngine.map { "no Neural Engine: " + $0 } ?? "no trouble"))
         #if DEBUG
         // What every reader said about every box, for checking the app against the tests.
