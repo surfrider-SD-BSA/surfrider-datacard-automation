@@ -56,6 +56,8 @@ enum HandReaders {
     /// The tallies counted with the number covered, and what the plain model copies, which is how sums and notes are found.
     /// Which boxes each is for: `checksFor` in src/lib/reader-rules.ts.
     static let tallies = Pass(reader: "tallycount", picture: "hidden", addOns: ["crowd": 1], look: .noPaper)
+    /// `plus`: of a box the first two readers settled, only a plus sign in the copy counts.
+    static let plus = Pass(reader: "copy", picture: "copy", addOns: [:], most: 24, look: .plusAgain)
     static let copy = Pass(reader: "copy", picture: "copy", addOns: [:], most: 24, look: .noFiller), copyRow = Pass(reader: "copyrow", picture: "copyrow", addOns: [:], most: 48, look: .whole)
 
     /// Pictures read at a time.
@@ -314,7 +316,7 @@ final class OnScreen {
 // MARK: - Over a whole scan
 
 struct HandBoxes: Decodable { let boxes: [[Int]] }
-struct HandUnsettled: Decodable { let boxes: [[Int]], tally: [[Int]], copy: [[Int]], rowCopy: [[Int]] }
+struct HandUnsettled: Decodable { let boxes: [[Int]], tally: [[Int]], plus: [[Int]], copy: [[Int]], rowCopy: [[Int]] }
 struct HandPictures: Decodable { let width: Int, height: Int, gray: String }
 struct HandCards: Decodable {
     let cards: [ScanCard]
@@ -395,12 +397,13 @@ extension Engine {
         let unsettled: HandUnsettled = try await call("handUnsettled", params: [String: String]())
         third = unsettled.boxes.count
         others = third / 2
-        checks = unsettled.tally.count + unsettled.copy.count + unsettled.rowCopy.count
+        checks = unsettled.tally.count + unsettled.plus.count + unsettled.copy.count + unsettled.rowCopy.count
         try await run([HandReaders.third], over: unsettled.boxes)
         let open: HandBoxes = try await call("handOpen", params: [String: String]())
         others = open.boxes.count
         try await run([HandReaders.tallies], over: unsettled.tally)
         try await run(HandReaders.rest, over: open.boxes)   // the first of them is the reader that counted the tallies
+        try await run([HandReaders.plus], over: unsettled.plus)
         try await run([HandReaders.copy], over: unsettled.copy)
         let rows: HandBoxes = try await call("handRows", params: ["boxes": unsettled.rowCopy])
         checks += rows.boxes.count - unsettled.rowCopy.count

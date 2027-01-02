@@ -218,6 +218,10 @@ public final class CardReader {
         /// The same, but only really blank paper is left out (`blank`): for the reader of light pencil. With the faint paper out
         /// too, 39 mistakes got past a person on the 13 cleanups instead of 38.
         case lightAgain
+        /// `noFiller`, but first without the squares that are all but one even shade (`nearBlank`), and then as `noFiller` where the
+        /// reader is not sure. For the copies in which only a plus sign is looked for: of 2,441 such copies of 13 cleanups the
+        /// same signs were found, and what the quick look reads of a "10+" it is at most 0.66 sure of.
+        case plusAgain
         /// For large pictures on the Neural Engine, which takes half of one: without the blank paper, a little darker than
         /// in `noPaper`. Of 398 such pictures the answers were as good as from the whole one where the ink fits
         /// (`inkFits`, 217 of them), and worse where some of it had to be left out.
@@ -229,7 +233,7 @@ public final class CardReader {
         /// For the large pictures of which the ink fits (`inkFits`).
         public var ofInk: Bool { self == .ink || self == .faintInk }
 
-        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .noPaper, .lightAgain: CardReader.blank; case .unsureAgain: CardReader.faint; case .ink: 6; case .faintInk: 12 } }
+        var most: Int? { switch self { case .whole: nil; case .noFiller: 0; case .plusAgain: CardReader.nearBlank; case .noPaper, .lightAgain: CardReader.blank; case .unsureAgain: CardReader.faint; case .ink: 6; case .faintInk: 12 } }
     }
 
     /// Several pictures of one size. Each is looked at on its own; their answers are written side by side, a word of every
@@ -249,12 +253,21 @@ public final class CardReader {
             if !unsure.isEmpty {
                 for (i, a) in zip(unsure, try readNow(prompt, unsure.map { pictures[$0] }, width: width, height: height, most: most, look: .whole, within: look)) { all[i] = a }
             }
+            if look == .plusAgain {
+                let shownNow = { (l: Look) in all.indices.map { self.shown(pictures[$0], width: width, height: height, look: l).count } }
+                let (quick, full) = (shownNow(look), shownNow(.noFiller)), again = all.indices.filter { all[$0].sure < Self.surelyNoPlus && quick[$0] < full[$0] }
+                if !again.isEmpty {
+                    for (i, a) in zip(again, try readNow(prompt, again.map { pictures[$0] }, width: width, height: height, most: most, look: .noFiller, guesses: again.map { $0 < guesses.count ? guesses[$0] : [] })) { all[i] = a }
+                }
+            }
             return all
         } catch { letGo(); throw error }
     }
     public static let sureEnough = 0.98
     /// The same where more than blank paper was left out (`faint`): without that a 2 was read as 3, 0.986 sure.
     static let surer = 0.99
+    /// A copy for its plus sign (`plusAgain`) is kept from here on.
+    static let surelyNoPlus = 0.8
 
     /// Waits for what the chip still has in hand and forgets how it ended. iOS refuses work that is waiting when the app
     /// leaves the screen, and MLX keeps that refusal for whoever asks next, which would fail the next picture too.
@@ -265,6 +278,8 @@ public final class CardReader {
     /// Squares with no more than this between their lightest and darkest point are blank. The lightest pencil the app
     /// looks for is 14 darker than the paper.
     static let blank = 4
+    /// Hardly more than one shade: paper as the scanner sees it.
+    static let nearBlank = 2
     /// The same for a reader that looks again at the whole picture where it is not sure: more of the pictures then fit a smaller size of the Neural Engine's (the graphics chip takes any).
     static let faint = 8
 
