@@ -110,7 +110,7 @@ def copied(b, o):
     """The copies as the app has them (checksFor): a box it does not ask for reads as our own number, a row as nothing."""
     (a, x), (c, y) = b["reads"]["clean2"], b["reads"]["count"]
     sure, same, light = settled(b), a == c and min(x, y) >= 0.95, b.get("faint")
-    row = b["writein"] or not (sure or light or (same and a < 10))
+    row = b["writein"] or (o > 0 if light else not (sure or (same and a < 10)))
     return str(o) if sure or (light and same) else b["copy"], b["row"] if row else ""
 
 
@@ -119,6 +119,17 @@ def plus(t):
     return "+" in t and "plus" in odd.why(
         re.sub(r"(\d\s*)?\+\s*1+(?!\d)", lambda m: m[0] if m[1] else " ", t)
     )
+
+
+def light_note(copy):
+    """A sum or a note in the handwriting of a row in light pencil (lightNote in the app): tallies are copied as 11, 12.11, 14+1 or 000, a speck as "?"."""
+    t = re.sub(r"[0-9]+(?:\s*\.\s*[0-9]+)+|\+\s*1+(?![0-9])|(?<![0-9])\s*\?", " ", odd.clean(copy))
+    numbers = {
+        n
+        for n in re.findall(r"(?<![0-9])[0-9]{2,3}(?![0-9])", t)
+        if n.strip("01") or n in ("10", "100")
+    }
+    return bool(odd.box(t) or re.search(r"\bmuch\b", t, re.I) or len(numbers) >= 2)
 
 
 def always(b, o):
@@ -130,7 +141,8 @@ def always(b, o):
     # of a box the first two readers settle only a plus sign counts: "10+" read as 10
     if settled(b) and o > 0 and not b.get("faint") and plus(odd.clean(b["copy"])):
         return "sum or note"
-    if odd.box(t) or "plus" in odd.row(r):
+    pencil = b.get("faint") and not b["writein"] and o > 0  # its handwriting alone is copied
+    if odd.box(t) or (light_note(row) if pencil else "plus" in odd.row(r)):
         return "sum or note"
     if word(copy) and not b["writein"]:
         return "word"

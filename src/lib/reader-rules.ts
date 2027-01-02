@@ -189,7 +189,8 @@ export const EMPTY_SURE = 0.98;
  * - Very sure there is nothing: no check can change that.
  * - Light pencil or tallies only (`faint`) and both say the same: not copied.
  * - The whole row is copied to find the sum beside a number ("50+" read as 50),
- *   so not where both say the same number under 10, nor for light pencil. A
+ *   so not where both say the same number under 10. In light pencil wherever
+ *   there is a number ("10+" in pencil was read 10, 2 January 2027). A
  *   write-in row always is, for its words, and engine.ts adds the empty rows
  *   that may have words in them (`mayHoldWords`).
  *
@@ -198,7 +199,7 @@ export const EMPTY_SURE = 0.98;
 export function checksFor(b: ReadBox, writeInRow: boolean): { tally: boolean; copy: boolean; rowCopy: boolean } {
   if (empty(b)) return { tally: false, copy: false, rowCopy: false };
   const sure = settled(b), a = get(b, "clean2"), c = get(b, "count"), same = a[0] === c[0] && Math.min(a[1], c[1]) >= 0.95;
-  return { tally: !sure || (a[0] > 0 && a[0] < 10 && !certain(b)), copy: sure ? !b.faint && a[0] > 0 : !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
+  return { tally: !sure || (a[0] > 0 && a[0] < 10 && !certain(b)), copy: sure ? !b.faint && a[0] > 0 : !(b.faint && same), rowCopy: (b.faint ? answer(b) > 0 : !(sure || (same && a[0] < 10))) || writeInRow };
 }
 
 const BUT_LAST = VOTE.filter((r) => r !== "bigrow");
@@ -310,6 +311,16 @@ const isSum = (t: string) => PLUS.some((r) => r.test(t));
 /** A sum, a half, "about 30", "a lot": something a single number cannot say. */
 export const isNote = (t: string) => isSum(t) || OTHER_NOTES.some((r) => r.test(t));
 
+/**
+ * A sum or a note in the copy of a row in light pencil (`handwriting`): "10+",
+ * "too many", or the pieces of a sum with no plus, "10, 11, 18". Tallies are
+ * copied there as 11, 12.11, 14+1 or 000, and a speck as "?": those are none.
+ */
+export function lightNote(copy: string): boolean {
+  const t = cleanCopy(copy).replace(/\d+(?:\s*\.\s*\d+)+|\+\s*1+(?!\d)|(?<!\d)\s*\?/g, " ");
+  return isNote(t) || /\bmuch\b/i.test(t) || new Set((t.match(/(?<!\d)\d{2,3}(?!\d)/g) ?? []).filter((n) => !/^[01]+$/.test(n) || n === "10" || n === "100")).size >= 2;
+}
+
 const digitsOf = (t: string) => t.replace(/\D/g, "");
 const allDigits = (t: string) => /^\d+$/.test(t);
 
@@ -326,6 +337,9 @@ function onlyStrokes(t: string, ours: number): boolean {
   return !(allDigits(s) && Number(s) === ours);
 }
 
+/** An ordinary row in light pencil: where it has a number, its handwriting alone is copied. */
+export const ofLight = (b: ReadBox) => !!b.faint && !b.writeIn;
+
 /** Signs that a person must look, however sure the readers are. */
 function mustSee(b: ReadBox, ours: number): Why | null {
   // Of a box the first two readers settled only a plus sign counts: on 17 cleanups the copy's
@@ -333,7 +347,7 @@ function mustSee(b: ReadBox, ours: number): Why | null {
   const copy = settled(b) ? null : b.copy;
   const [c, sure] = b.tally ?? [0, 0], s = String(ours), t = copy === null ? s : cleanCopy(copy);
   if (copy !== b.copy && !b.faint && isPlus(cleanCopy(b.copy!))) return "sum or note";
-  if (isNote(t) || isSum(cleanCopy(b.rowCopy))) return "sum or note";
+  if (isNote(t) || (ofLight(b) && ours > 0 ? lightNote(b.rowCopy) : isSum(cleanCopy(b.rowCopy)))) return "sum or note";
   if (!b.writeIn && hasWord(copy ?? "")) return "word";
   if (ours > 0 && allDigits(t) && t.length === s.length + 1 && t.endsWith(s) && t[0] !== "1") return "a digit in front"; // "~10" copied 210
   if (ours === 1 && c >= 5 && c !== 6 && sure >= 0.9) return "one with tallies";

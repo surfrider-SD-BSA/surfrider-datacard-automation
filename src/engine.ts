@@ -719,8 +719,11 @@ const PICTURES = {
   big: pictures.boxAndBigRow,
   hidden: pictures.rowWithoutNumber,
   copy: (c: pictures.RowCut) => pictures.copyPicture(c, false),
-  copyrow: (c: pictures.RowCut) => pictures.copyPicture(c, true),
+  copyrow: (c: pictures.RowCut, b: ReadBox) => (pencilled(b) ? pictures.handwriting(c) : pictures.copyPicture(c, true)),
 };
+
+/** An ordinary row in light pencil that has a number: its handwriting alone is copied (`lightNote`). */
+const pencilled = (b: ReadBox) => !!b.faint && !WRITE_IN_ROWS.has(b.row) && answer(b) > 0;
 
 /** Start the readers on this scan: every box they are to read, as [card, row]. */
 function handStart() {
@@ -739,7 +742,7 @@ function handStart() {
 
 /** The pictures one reader looks at, grey bytes one after the other. */
 function handPictures(params: { kind: keyof typeof PICTURES; boxes: [number, number][] }) {
-  const made = params.boxes.map(([card, row]) => PICTURES[params.kind](findCell(card, row)!.rowCut!));
+  const made = params.boxes.map(([card, row]) => PICTURES[params.kind](findCell(card, row)!.rowCut!, state.handBoxes.get(`${card}:${row}`)!));
   const { width, height } = made[0]!;
   let gray = "";
   for (const g of made) for (let i = 0; i < g.data.length; i += 0x8000) gray += String.fromCharCode(...g.data.subarray(i, i + 0x8000));

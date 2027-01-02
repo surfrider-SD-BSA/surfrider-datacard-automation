@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { boxAndBigRow, boxAndRow, boxAndTallies, copyPicture, cutRow, numberNextDoor, pyRound, resizeBicubic, rowWithoutNumber, strokeThrough, writtenBelow, writtenBeside } from "../src/lib/reader-pictures";
+import { boxAndBigRow, boxAndRow, boxAndTallies, copyPicture, cutRow, handwriting, numberNextDoor, pyRound, resizeBicubic, rowWithoutNumber, strokeThrough, writtenBelow, writtenBeside } from "../src/lib/reader-pictures";
 
 // A made-up page with a ring in the box, its printed lines, tally strokes and slanted scratches: no real card is needed here.
 // The expected values are the bytes Python and Pillow make of the same page with the code the readers were scored with.
@@ -28,6 +28,17 @@ describe("the readers' pictures", () => {
       expect(made.map((g) => createHash("md5").update(g.data).digest("hex"))).toEqual(EXPECTED[name]);
     });
   }
+  it("makes faint pencil beside the label as dark as ink, and leaves the label and the paper's grain out", () => {
+    const data = new Uint8Array(W * H);
+    for (let i = 0; i < data.length; i++) data[i] = 232 + (i % 7);
+    for (let y = 765; y < 800; y++) { data.fill(20, y * W + 40, y * W + 180); data.fill(205, y * W + 400, y * W + 404); } // the label, a faint stroke
+    const g = handwriting(cutRow({ width: W, height: H, data }, row, 0)), middle = Array.from(g.data.subarray(140 * g.width, 141 * g.width));
+    expect([g.width, g.height]).toEqual([728, 280]);
+    const dark = middle.flatMap((v, x) => (v < 120 ? [x] : []));
+    expect(dark.length).toBeGreaterThan(1);
+    expect(dark.at(-1)! - dark[0]!).toBeLessThan(8); // the stroke alone
+    expect(middle.filter((v) => v === 255).length).toBeGreaterThan(700);
+  });
   it("tells a line down the column from a long 1", () => {
     const drawn = (from: number, to: number) => {
       const data = new Uint8Array(W * H).fill(235);
