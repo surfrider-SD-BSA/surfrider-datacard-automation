@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanWriteIn, darkened, thingsIn, WRITE_IN_ROWS, writeInItems, writeInRegion, readsWords } from "../src/lib/writeins";
+import { cleanWriteIn, darkened, thingsIn, withoutHeading, WRITE_IN_ROWS, writeInItems, writeInRegion, readsWords } from "../src/lib/writeins";
 
 // What Apple Vision read in real write-in rows (out/exp/writein/v40.json, 18 Dec).
 describe("cleanWriteIn", () => {
@@ -39,6 +39,23 @@ describe("darkened", () => {
     const g = { width: 10, height: 10, data: new Uint8Array(100).fill(245) };
     g.data[5] = 243; g.data[6] = 210; g.data[7] = 60;
     expect([...darkened(g).data.subarray(4, 8)]).toEqual([255, 255, 139, 0]);
+  });
+});
+
+describe("withoutHeading", () => {
+  const page = (dark: [from: number, to: number, share?: number][]) => {
+    const g = { width: 20, height: 40, data: new Uint8Array(800).fill(240) };
+    for (const [from, to, share = 1] of dark) for (let y = from; y < to; y++) g.data.fill(70, y * 20, y * 20 + 20 * share);
+    return g;
+  };
+  const inked = (g: { width: number; data: Uint8Array }) => [...new Set([...g.data].flatMap((v, i) => (v < 150 ? [Math.floor(i / g.width)] : [])))];
+  it("paints the next section's heading white, a tilted edge with it, and keeps the writing above", () => {
+    const g = withoutHeading(page([[10, 12, 0.5], [28, 30, 0.3], [30, 40]]));
+    expect([g.width, g.height]).toEqual([20, 40]);
+    expect(inked(g)).toEqual([10, 11]);
+  });
+  it("leaves a thin line, the heading above the row and a picture without a heading as they are", () => {
+    for (const marks of [[[30, 33]], [[0, 8]], [[20, 40, 0.5]]] as [number, number, number?][][]) expect(inked(withoutHeading(page(marks)))).toEqual(inked(page(marks)));
   });
 });
 
