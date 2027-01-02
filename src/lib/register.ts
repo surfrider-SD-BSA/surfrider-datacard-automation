@@ -597,11 +597,12 @@ export function registerAgainstBestSide(
     }
   }
 
-  // A card in the middle of a wide scanner bed starts further over than the search goes.
-  const middle = img.width > WIDE_BED * targets.front.image.width ? strip(img, ...middleOf(img.width, targets.front.image.width)) : null;
-  if (!placed(fit) && middle) {
-    for (const candidate of ["front", "back"] as const) {
-      const attempt = registerPage(middle, targets[candidate]);
+  // Not at the scanner's size: a photographed card can come back larger or
+  // smaller, depending on where the phone found its edges. Also the retry for
+  // a page out sideways, whose column fit settled one rule over.
+  if (!placed(fit)) {
+    for (const candidate of [side, side === "front" ? "back" : "front"] as const) {
+      const attempt = registerPage(img, targets[candidate], { wide: true });
       if (better(attempt, fit)) {
         side = candidate;
         fit = attempt;
@@ -609,12 +610,11 @@ export function registerAgainstBestSide(
     }
   }
 
-  // Not at the scanner's size: a photographed card can come back larger or
-  // smaller, depending on where the phone found its edges. Also the retry for
-  // a page out sideways, whose column fit settled one rule over.
-  if (!placed(fit)) {
-    for (const candidate of [side, side === "front" ? "back" : "front"] as const) {
-      const attempt = registerPage(img, targets[candidate], { wide: true });
+  // A card in the middle of a wide scanner bed starts further over than the search goes.
+  const middle = img.width > WIDE_BED * targets.front.image.width ? strip(img, ...middleOf(img.width, targets.front.image.width)) : null;
+  if (!placed(fit) && middle) {
+    for (const candidate of ["front", "back"] as const) {
+      const attempt = registerPage(middle, targets[candidate]);
       if (better(attempt, fit)) {
         side = candidate;
         fit = attempt;
