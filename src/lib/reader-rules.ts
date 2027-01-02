@@ -65,7 +65,7 @@ export const MOST_SHOWN = 40;
 
 const get = (b: ReadBox, r: Reader): Reading => {
   const v = b.reads[r] ?? (r !== "clean2" && r !== "count" && r !== "full" && agreed(b) ? [b.reads.clean2![0], lowest(b)] as const
-    : r === "bigrow" && !askLast(b) ? [leading(b)[0], 0.5] as const : r === "count" && certain(b) ? b.reads.clean2 : undefined);
+    : r === "bigrow" && !askLast(b) ? [leading(b)[0], 0.5] as const : undefined);
   if (!v) throw new Error(`card ${b.card} row ${b.row}: reader ${r} has not read this box`);
   return v;
 };
@@ -88,10 +88,10 @@ function emptyAlone(b: ReadBox): boolean {
 const EMPTY_ALONE = 0.998;
 
 /**
- * The first reader is as good as certain of a number, as it is of 2 in 10: what
- * it says stands for the second too. No number changes on 22,260 test rows, and
- * no more mistakes get past a person. Not from any lower: from 0.9997 a box that
- * is 65 off does (1 January 2027).
+ * The first reader is as good as certain of a number, as it is of 2 in 10. Where
+ * the second agrees its tallies are not counted. The second is asked all the same:
+ * it was not for a day, which changed nothing on 22,260 test rows, and then a 58
+ * on a card from none of them was read as 50, 99.997% sure (1 January 2027).
  */
 function certain(b: ReadBox): boolean {
   const a = b.reads.clean2;
@@ -101,7 +101,18 @@ const CERTAIN = 0.9999;
 
 /** Whether the second reader looks at a box. */
 export function askSecond(b: ReadBox): boolean {
-  return !emptyAlone(b) && !certain(b);
+  return !emptyAlone(b);
+}
+
+/**
+ * The two readers that see the tallies best are both very sure of the same other
+ * number: 58, of eleven fives and three, where the rest took an 8 in two loops for
+ * a 0. None of the 771 unsure boxes of the 13 cleanups that no person is shown
+ * are like this.
+ */
+function talliesSayOther(b: ReadBox, ours: number): boolean {
+  const c = get(b, "count"), m = get(b, "marks");
+  return c[0] === m[0] && c[0] !== ours && Math.min(c[1], m[1]) >= 0.99;
 }
 
 /** The first two readers agree and are both very sure: no other reader is needed. */
@@ -172,7 +183,7 @@ export const EMPTY_SURE = 0.98;
  *   and nobody was shown it), not for a 0. Its tallies are counted
  *   under 10; the count is not compared with a larger number beyond 15 (`mustSee`), and
  *   from 10 on it found nothing.
- * - As good as certain (`certain`): nothing at all. Without those counts the same
+ * - As good as certain (`certain`), and the second agrees: no tallies. Without those counts the same
  *   numbers come out, 45 mistakes get past a person instead of 46 on the 13
  *   cleanups, and fewer right boxes are shown (1 January 2027).
  * - Very sure there is nothing: no check can change that.
@@ -187,7 +198,7 @@ export const EMPTY_SURE = 0.98;
 export function checksFor(b: ReadBox, writeInRow: boolean): { tally: boolean; copy: boolean; rowCopy: boolean } {
   if (empty(b)) return { tally: false, copy: false, rowCopy: false };
   const sure = settled(b), a = get(b, "clean2"), c = get(b, "count"), same = a[0] === c[0] && Math.min(a[1], c[1]) >= 0.95;
-  return { tally: !certain(b) && (!sure || (a[0] > 0 && a[0] < 10)), copy: sure ? !b.faint && a[0] > 0 : !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
+  return { tally: !sure || (a[0] > 0 && a[0] < 10 && !certain(b)), copy: sure ? !b.faint && a[0] > 0 : !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
 }
 
 const BUT_LAST = VOTE.filter((r) => r !== "bigrow");
@@ -409,7 +420,7 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
       return;
     }
     const d = doubt(b, DOUBT, v);
-    if (d > 0.2 || digitInFront(b, v)) out[i]!.why = "readers disagree";
+    if (d > 0.2 || digitInFront(b, v) || talliesSayOther(b, v)) out[i]!.why = "readers disagree";
     const twoRows = v >= 10 && [-1, 1].some((s) => at.get(`${b.card}:${b.row + s}`) === v); // one number written big over two rows
     if ((looksLikeTallies(b, v) && d > 0.005) || ((looksLikeAMark(b, v) || twoRows) && d > 0.02)) line.push({ i, doubt: doubt(b, VOTE, v) });
   });

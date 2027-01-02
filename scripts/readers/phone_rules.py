@@ -146,6 +146,12 @@ def always(b, o):
         return "copy is shorter"
 
 
+def tallies_say_other(b, o):
+    """The two readers that see the tallies best are both very sure of the same other number (talliesSayOther in the app)."""
+    (c, x), (m, y) = b["reads"]["count"], b["reads"]["marks"]
+    return c == m != o and min(x, y) >= 0.99
+
+
 def tallyish(b, o):
     t, r = odd.clean(b["copy"]), odd.clean(b["row"])
     c, cc = b.get("tally") or (0, 0)
@@ -226,7 +232,7 @@ def cleanup(boxes):
                 line.append((d, k))
             continue
         d = share(b["reads"], DOUBT, o[k])
-        if d > 0.2 or in_front(b, o[k]):
+        if d > 0.2 or in_front(b, o[k]) or tallies_say_other(b, o[k]):
             why[k] = (
                 "readers disagree"  # shown even past the limit, but still takes one of the places below
             )
