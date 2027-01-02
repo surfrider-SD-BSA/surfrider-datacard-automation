@@ -184,6 +184,33 @@ export function copyPicture(c: RowCut, whole: boolean): GrayImage {
 }
 
 /**
+ * What the untrained reader copies of a row in light pencil: the handwriting
+ * alone, from where the label ends to the box's right line, the pencil made as
+ * dark as ink. Of the whole row it copies the printed label and nothing else,
+ * so a light "10+" was 10 and nobody was shown it (2 January 2027).
+ */
+export function handwriting({ row, left, right, top, high, box, tallies }: RowCut): GrayImage {
+  const x0 = tallies[0], y0 = Math.max(0, top - 4), width = Math.min(row.width, box[1]) - x0, height = Math.min(row.height, top + high + 4) - y0;
+  const light = (from: number, to: number) => { // the paper, and how far under it the darkest pencil is
+    const v = cropGray(row, { x: from, y: top + 6, width: to - from, height: high - 12 }).data.slice().sort();
+    return { paper: v[v.length >> 1]!, ink: v[v.length >> 1]! - v[Math.floor(v.length / 100)]! };
+  };
+  const beside = light(x0 + 2, left - 6), inside = light(left + 6, right - 6), gain = 230 / Math.max(28, beside.ink, inside.ink);
+  const dark = { width, height, data: new Uint8Array(width * height) };
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const under = (x0 + x >= left ? inside : beside).paper - 7 - row.data[(y0 + y) * row.width + x0 + x]!; // 7: the grain of the paper
+    dark.data[y * width + x] = 255 - Math.min(255, Math.max(0, under) * gain);
+  }
+  const W = 728, H = 280, z = Math.min(W / width, 130 / height), w = Math.floor(width * z), h = Math.floor(height * z), left0 = (W - w) >> 1, top0 = (H - h) >> 1;
+  const page = { width: W, height: H, data: new Uint8Array(W * H).fill(255) };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const fx = Math.min(width - 1.01, x / z), fy = Math.min(height - 1.01, y / z), a = Math.floor(fx), u = fx - a, v = fy - Math.floor(fy), i = Math.floor(fy) * width + a;
+    page.data[(top0 + y) * W + left0 + x] = (dark.data[i]! * (1 - u) + dark.data[i + 1]! * u) * (1 - v) + (dark.data[i + width]! * (1 - u) + dark.data[i + width + 1]! * u) * v;
+  }
+  return page;
+}
+
+/**
  * Whether a stroke runs down the number box from over half a box above it to as
  * far below: a line drawn through the column, or a streak of the scanner, and
  * not a 1 (`linesDown` in reader-rules.ts). Followed from the top one pixel row

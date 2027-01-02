@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agreed, answer, askAgain, askLast, askRowCopy, askSecond, checksFor, empty, EMPTY_SURE, isNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
+import { agreed, answer, askAgain, askLast, askRowCopy, askSecond, checksFor, empty, EMPTY_SURE, isNote, lightNote, linesDown, MOST_SHOWN, readCleanup, readNumber, settled, slashes, type ReadBox, type Reader, type Reading } from "../src/lib/reader-rules";
 
 const ALL: Reader[] = ["more", "count", "full", "hard", "crowd", "bigrow", "soup", "clean2", "marks"];
 let row = 0;
@@ -124,9 +124,10 @@ describe("from the readers to a number", () => {
     expect(checksFor(b([14, 0.999], [14, 0.999]), true)).toEqual({ tally: false, copy: true, rowCopy: true });
     const light = (x: Reading, y: Reading) => checksFor({ ...b(x, y), faint: true }, false);
     expect(light([14, 0.999], [14, 0.999]).copy).toBe(false);
-    expect(light([14, 0.95], [14, 0.96])).toEqual({ tally: true, copy: false, rowCopy: false });
-    expect(light([14, 0.94], [14, 0.96])).toEqual({ tally: true, copy: true, rowCopy: false });
-    expect(light([14, 0.99], [12, 0.99])).toEqual({ tally: true, copy: true, rowCopy: false });
+    expect(light([14, 0.95], [14, 0.96])).toEqual({ tally: true, copy: false, rowCopy: true });
+    expect(light([14, 0.94], [14, 0.96])).toEqual({ tally: true, copy: true, rowCopy: true });
+    expect(light([14, 0.99], [12, 0.99])).toEqual({ tally: true, copy: true, rowCopy: true });
+    expect([light([14, 0.999], [14, 0.999]), light([0, 0.9], [0, 0.9])].map((c) => c.rowCopy)).toEqual([true, false]);
     expect(checksFor(b([0, 0.999], [0, 0.999]), false)).toEqual({ tally: false, copy: false, rowCopy: false });
     expect(checksFor(b([14, 0.9], [14, 0.999]), false)).toEqual({ tally: true, copy: true, rowCopy: true });
     expect(checksFor(b([0, 0.985], [0, 0.985], true), true)).toEqual({ tally: false, copy: false, rowCopy: false });
@@ -191,9 +192,18 @@ describe("from the readers to a number", () => {
 
 describe("what a person looks at", () => {
   it("knows sums and notes, however the copy spells them", () => {
-    for (const t of ["50+12", "0.5", "50+", "50 t", "+50", "1/2", "~30", "20?", "a lot", "$ \\frac{1}{2} $", "SOT", "20x", "=40", "4 or 5", "3d02", "20/17", "$ e^{+} $"]) expect(why(box(5, 0.99, {}, { copy: t })), t).toBe("sum or note");
+    for (const t of ["50+12", "0.5", "50+", "50 t", "+50", "1/2", "~30", "20?", "a lot", "$ \\frac{1}{2} $", "SOT", "20x", "=40", "4 or 5", "3d02", "20/17", "$ e^{+} $", "∞", "$ \\infty $"]) expect(why(box(5, 0.99, {}, { copy: t })), t).toBe("sum or note");
     for (const t of ["12 toys", "$ 7 $", "27", "/", "+", "||||", "1111 11", "SO", "11x", "1/1", "socks 2"]) expect(isNote(t), t).toBe(false);
     expect(why(box(5, 0.9999, {}, { rowCopy: "Straws 12+28" }))).toBe("sum or note");
+  });
+
+  it("finds notes and sums in the handwriting of a row in light pencil", () => {
+    for (const t of ["10+", "8t", "Too many", "too much", "x20", "20?", "10'11'18", "36 60", "1+10 20"]) expect(lightNote(t), t).toBe(true);
+    for (const t of ["", "---", "?", "1 ?", "14+1 6", "1 000=2 5611 2", "11.11", "12.4.14", "111 11", "7.10", "20 20", "18 3", "cork", "$ \\textcircled{1} $"]) expect(lightNote(t), t).toBe(false); // mostly tallies
+    const light = (rowCopy: string, rest: Partial<ReadBox> = {}) => why(box(10, 0.9999, {}, { rowCopy, faint: true, copy: null, ...rest }));
+    expect([light("Too many"), light("10"), light("10, 11, 18"), light("Too many", { faint: false }), light("Too many", { writeIn: true })]).toEqual(["sum or note", null, "sum or note", null, null]);
+    expect(light("14+1 6")).toBe(null); // five crossed strokes and one
+    expect(why(box(0, 0.9999, {}, { rowCopy: "too many", faint: true, copy: null }))).toBe(null); // no number: `hasOwnWord`
   });
 
   it("shows signs that do not fit the number, even when every reader is nearly sure", () => {
