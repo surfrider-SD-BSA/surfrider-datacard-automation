@@ -62,6 +62,28 @@ export function darkened({ width, height, data }: GrayImage): GrayImage {
   return { width, height, data: data.map((v) => Math.max(0, Math.min(255, 255 - (paper - 6 - v) * 4))) };
 }
 
+/**
+ * A write-in row's picture with the next section's dark heading painted white.
+ * The 2026 card prints a line through "RUBBER & LATEX", which the text reader
+ * took for writing ("HUBBER", "OBBE"): 12 empty rows on 41 cards got a number
+ * and were shown to a person. Painted and not cut off, as the reader misses more
+ * words in a lower picture. The heading is the first five lines in a row, below
+ * the top third, that are mostly dark; it starts up to eight lines higher, where
+ * the edge of a tilted one comes in.
+ */
+export function withoutHeading({ width, height, data }: GrayImage): GrayImage {
+  const dark = Array.from({ length: height }, (_, y) => {
+    let n = 0;
+    for (let x = 0; x < width; x++) if (data[y * width + x]! < 150) n++;
+    return n / width;
+  });
+  let top = -1;
+  for (let y = Math.floor(0.3 * height); y < height - 4 && top < 0; y++) if (dark.slice(y, y + 5).every((d) => d >= 0.6)) top = y;
+  if (top < 0) return { width, height, data };
+  for (let n = 0; n < 8 && dark[top - 1]! > 0.1; n++) top--;
+  return { width, height, data: data.map((v, i) => (i >= top * width ? 255 : v)) };
+}
+
 /** "N/A" (read "NIA"), "none", "TOTAL" cut in half, and a heading's words read apart ("RUBBER &", "LATEX"). */
 const NOTHING = /^\W*(?:n\W*[\/|1Il]\W*a|none|nothing|(?:to)?tal|(?:rubber|paper) &\W*|(?:& )?latex|& wood)\W*$/i;
 
