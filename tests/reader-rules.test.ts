@@ -206,6 +206,11 @@ describe("what a person looks at", () => {
     expect([true, false].map((nextDoor) => why(box(17, 0.999, {}, { nextDoor })))).toEqual(["readers disagree", null]);
   });
 
+  it("shows a box that the scan cuts through, and not a light one that is surely empty", () => {
+    expect([17, 0].map((v) => why(box(v, 0.999, {}, { cutOff: true })))).toEqual(["readers disagree", "readers disagree"]);
+    expect(why(box(0, 0.999, {}, { cutOff: true, faint: true }))).toBe(null);
+  });
+
   it("sees one number written over two rows", () => {
     const a = box(40, 0.97), b = { ...box(40, 0.97), row: a.row + 1 };
     expect(readCleanup([a, b]).map((x) => x.why)).toEqual(["tally or mark", "tally or mark"]);

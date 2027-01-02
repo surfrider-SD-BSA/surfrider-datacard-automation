@@ -13,7 +13,7 @@ import { inkThreshold, OVERSEGMENTED_CONFIDENCE, readDigits, type DigitBox, type
 import { inkFraction, type GrayImage } from "./image";
 import { boxMarked, cropGray, marksIn, stripMarked, tallestMark } from "./marks";
 import { countBoxTally, countTally, salvageCount, TWO_UPRIGHTS } from "./tally";
-import type { CardPages, PageForPairing } from "./register";
+import type { CardPages, PageForPairing, PaperEdges } from "./register";
 import { RECONCILE_DEFAULTS } from "./reading";
 import { markOnLine, printedOn, ROOM, tallestPenMark } from "./light-ink";
 import { cutRow, rightColumnStart, type RowCut } from "./reader-pictures";
@@ -124,6 +124,8 @@ export interface ExtractedCell {
    * each, so only kept when asked for.
    */
   rowCut?: RowCut;
+  /** The scan ends before this box does (`markCutOff`): a person sees whatever is read there. */
+  cutOff?: boolean;
   /**
    * With `keepRows` only: there is some ink here, but none of the tests above
    * found writing in it. The new readers say whether it is a number
@@ -526,6 +528,22 @@ function onLine(cut: RowCut): boolean {
   return markOnLine(cut.row, cut.left, cut.top + 4, cut.top + cut.high - 4) >= LINE_MARK;
 }
 const LINE_MARK = 0.4;
+
+/**
+ * Mark the boxes that run past the edge of the scanned sheet, for a page an edge
+ * was cut off of (`RegisteredPage.paper`): of a "12" there only the 1 may be left.
+ * The tally space counts where there is no number in the box.
+ */
+export function markCutOff(cells: ExtractedCell[], map: CellMap, paper: PaperEdges | null): ExtractedCell[] {
+  if (!paper) return cells;
+  const past = (r: Rect) => r.x < paper.x0 || r.x + r.width > paper.x1 || r.y < paper.y0 || r.y + r.height > paper.y1;
+  const at = new Map(map.cells.map((c) => [c.row, c]));
+  for (const cell of cells) {
+    const { total, tally } = at.get(cell.row)!;
+    if (past(total) || (!cell.hasValue && past(tally))) cell.cutOff = true;
+  }
+  return cells;
+}
 
 export function cellsForSide(
   image: GrayImage,

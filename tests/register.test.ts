@@ -386,6 +386,60 @@ describe("registerAgainstBestSide", () => {
     expect(r.side).toBe("front");
   });
 
+  // The card with the edges of its TOTAL columns drawn, which is all there is to check it sideways by.
+  const ruled: GrayImage = { ...CARD, data: CARD.data.slice() };
+  for (const x of [230, 290, 500, 556]) for (let y = 130; y < 780; y++) ruled.data.fill(60, y * WIDTH + x, y * WIDTH + x + 2);
+  // Boxes from top to bottom, so that all three banners place it.
+  const tall = (side: "front" | "back"): CellMap => {
+    const map = syntheticMap(side);
+    return { ...map, cells: map.cells.map((c) => ({ ...c, total: { ...c.total, y: 180 + (c.row - 1) * 80 }, tally: { ...c.tally, y: 180 + (c.row - 1) * 80 } })) };
+  };
+  const ruledTargets = referenceTargets({ front: ruled, back: quarterTurn(ruled, 2) }, { front: tall("front"), back: tall("back") });
+  /** The sheet `lost` pixels short at the right. */
+  const cutAt = (page: GrayImage, lost: number): GrayImage => {
+    const width = page.width - lost, data = new Uint8Array(width * page.height);
+    for (let y = 0; y < page.height; y++) data.set(page.data.subarray(y * page.width, y * page.width + width), y * width);
+    return { width, height: page.height, data };
+  };
+  /** Every row further left the lower it is, as a sheet that turns while it is scanned comes out. */
+  const leaning = (page: GrayImage, by: number): GrayImage => {
+    const data = new Uint8Array(page.data.length).fill(255);
+    for (let y = 0; y < page.height; y++) for (let x = 0; x < page.width; x++) {
+      const from = x + Math.round(by * (y - page.height / 2));
+      if (from >= 0 && from < page.width) data[y * page.width + x] = page.data[y * page.width + from]!;
+    }
+    return { ...page, data };
+  };
+
+  it("uses a page whose edge was cut off in the scan, and says where the sheet ends", () => {
+    const r = registerAgainstBestSide(cutAt(ruled, 55), ruledTargets, 1);
+    expect(r.trusted).toBe(true);
+    expect(r.side).toBe("front");
+    expect(r.paper!.x1).toBeGreaterThan(533);
+    expect(r.paper!.x1).toBeLessThan(545);
+  });
+
+  it("refuses a page that lost so much at the side that whole numbers may be gone", () => {
+    expect(registerAgainstBestSide(cutAt(ruled, 110), ruledTargets, 1).trusted).toBe(false);
+  });
+
+  it("stands a leaning page up, which has lost nothing", () => {
+    const r = registerAgainstBestSide(leaning(ruled, 0.026), ruledTargets, 1);
+    expect(r.trusted).toBe(true);
+    expect(r.ruleOverlap).toBeGreaterThan(0.5);
+    expect(r.paper).toBe(null);
+  });
+
+  it("says nothing of the sheet's edge for a page that fits as it is", () => {
+    expect(registerAgainstBestSide(ruled, ruledTargets, 1)).toMatchObject({ trusted: true, paper: null });
+  });
+
+  it("still refuses a page whose lines are missing in the middle of the sheet", () => {
+    const bare: GrayImage = { ...ruled, data: ruled.data.slice() };
+    for (const x of [230, 290]) for (let y = 130; y < 780; y++) bare.data.fill(250, y * WIDTH + x, y * WIDTH + x + 2);
+    expect(registerAgainstBestSide(bare, ruledTargets, 1).trusted).toBe(false);
+  });
+
   it("does not turn a page that is already the right way up", () => {
     // The rotation retry must be reachable only from failure. If it could
     // improve on a good fit it would sometimes "recover" an upright page into
@@ -428,6 +482,7 @@ describe("pairIntoCards", () => {
     bannerOverlap: trusted ? 0.95 : 0.4,
     ruleOverlap: 1,
     trusted,
+    paper: null,
     classification: { banner: 0.2, footer: 0.08, agree: true },
   });
 
@@ -443,6 +498,12 @@ describe("pairIntoCards", () => {
     expect(problems[0]!.kind).toBe("misaligned-page");
     expect(problems[0]!.pages).toEqual([2]);
     expect(problems[0]!.message).toContain("Page 2");
+  });
+
+  it("says which page has an edge cut off, and keeps its card", () => {
+    const { cards, problems } = pairIntoCards([{ ...page(1, "front"), cutOff: true }, page(2, "back")]);
+    expect(cards).toHaveLength(1);
+    expect(problems.map((p) => [p.kind, p.pages])).toEqual([["cut-off-page", [1]]]);
   });
 
   it("pairs a card that was fed in backwards, without complaining", () => {

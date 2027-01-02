@@ -11,7 +11,7 @@
  */
 import type { CellMap } from "./cells";
 import type { DigitModel } from "./digits";
-import { cellsForSide } from "./extract";
+import { cellsForSide, markCutOff } from "./extract";
 import type { GrayImage } from "./image";
 import { referenceTargets, registerAgainstBestSide } from "./register";
 
@@ -44,8 +44,9 @@ self.onmessage = (e: MessageEvent<Init | Page>) => {
         trusted: registered.trusted,
         bannerOverlap: registered.bannerOverlap,
         ruleOverlap: registered.ruleOverlap,
+        cutOff: registered.paper !== null,
         cells: registered.trusted
-          ? cellsForSide(registered.image, msg.pageNumber, refs.maps[registered.side], registered.side, refs.digits, msg.rows, refs.images[registered.side])
+          ? markCutOff(cellsForSide(registered.image, msg.pageNumber, refs.maps[registered.side], registered.side, refs.digits, msg.rows, refs.images[registered.side]), refs.maps[registered.side], registered.paper)
           : [],
       },
     });
