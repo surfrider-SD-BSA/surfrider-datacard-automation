@@ -98,6 +98,8 @@ describe("from the readers to a number", () => {
     }
     expect(without).toBeGreaterThan(300);
     expect(askRowCopy(box(1, 0.5, {}, { copy: "50+" }), true)).toBe(true); // a write-in row, for its words
+    // An empty row with words beside its box ("entire cork"): the copy is how they are found.
+    for (const copy of [null, "", "50+"]) for (const unfound of [true, false]) for (const sure of [0.5, 0.985, 0.999]) expect(askRowCopy(box(0, sure, {}, { copy, unfound, faint: true }), false)).toBe(true);
   });
 
   it("checks a box only as far as a check could change something", () => {

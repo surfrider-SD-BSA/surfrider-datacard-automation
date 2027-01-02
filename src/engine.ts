@@ -798,9 +798,9 @@ function handOpen() {
   return { boxes: [...state.handBoxes.values()].filter((b) => !settled(b) && !b.faint && !agreed(b)).map((b) => [Number(b.card), b.row]) };
 }
 
-/** After those and the copies of the numbers: the rows still to be copied (`askRowCopy`). */
-function handRows() {
-  return { boxes: [...state.handBoxes.values()].filter((b) => checksFor(b, WRITE_IN_ROWS.has(b.row)).rowCopy && askRowCopy(b, WRITE_IN_ROWS.has(b.row))).map((b) => [Number(b.card), b.row]) };
+/** After those and the copies of the numbers: which of the rows `handUnsettled` named are still to be copied (`askRowCopy`). */
+function handRows(params: { boxes: [number, number][] }) {
+  return { boxes: params.boxes.filter(([card, row]) => askRowCopy(state.handBoxes.get(`${card}:${row}`)!, WRITE_IN_ROWS.has(row))) };
 }
 
 /** After those and the checks: the ones the last of the six can still change (`askLast`). */
