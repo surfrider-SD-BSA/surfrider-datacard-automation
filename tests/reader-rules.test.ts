@@ -77,10 +77,11 @@ describe("from the readers to a number", () => {
 
   it("checks a box only as far as a check could change something", () => {
     const b = (clean2: Reading, count: Reading, unfound = false): ReadBox => ({ card: "1", row: 1, reads: { clean2, count }, tally: null, copy: null, rowCopy: "", writeIn: false, unfound });
-    expect(checksFor(b([9, 0.999], [9, 0.999]), false)).toEqual({ tally: true, copy: false, rowCopy: false });
-    expect(checksFor(b([14, 0.999], [14, 0.999]), false)).toEqual({ tally: false, copy: false, rowCopy: false });
-    expect(checksFor(b([14, 0.999], [14, 0.999]), true)).toEqual({ tally: false, copy: false, rowCopy: true });
+    expect(checksFor(b([9, 0.999], [9, 0.999]), false)).toEqual({ tally: true, copy: true, rowCopy: false });
+    expect(checksFor(b([14, 0.999], [14, 0.999]), false)).toEqual({ tally: false, copy: true, rowCopy: false });
+    expect(checksFor(b([14, 0.999], [14, 0.999]), true)).toEqual({ tally: false, copy: true, rowCopy: true });
     const light = (x: Reading, y: Reading) => checksFor({ ...b(x, y), faint: true }, false);
+    expect(light([14, 0.999], [14, 0.999]).copy).toBe(false);
     expect(light([14, 0.95], [14, 0.96])).toEqual({ tally: true, copy: false, rowCopy: false });
     expect(light([14, 0.94], [14, 0.96])).toEqual({ tally: true, copy: true, rowCopy: false });
     expect(light([14, 0.99], [12, 0.99])).toEqual({ tally: true, copy: true, rowCopy: false });
@@ -91,7 +92,7 @@ describe("from the readers to a number", () => {
     expect(checksFor(b([50, 0.96], [50, 0.999]), false).rowCopy).toBe(true);
     // Not copied is not the same as copied and nothing found: nobody is asked about a sure 120.
     expect(why(b([120, 0.999], [120, 0.999]))).toBe(null);
-    expect(why({ ...b([120, 0.999], [120, 0.999]), copy: "" })).toBe("100 not in the copy");
+    expect(why({ ...b([120, 0.99], [120, 0.99]), reads: box(120, 0.99).reads, copy: "" })).toBe("100 not in the copy");
     expect(why({ ...b([1, 0.999], [1, 0.999]), tally: [7, 0.95] })).toBe("one with tallies");
   });
 
@@ -148,21 +149,27 @@ describe("from the readers to a number", () => {
 
 describe("what a person looks at", () => {
   it("knows sums and notes, however the copy spells them", () => {
-    for (const t of ["50+12", "0.5", "50+", "50 t", "+50", "1/2", "~30", "20?", "a lot", "$ \\frac{1}{2} $", "SOT", "20x", "=40", "4 or 5", "3d02", "20/17", "$ e^{+} $"]) expect(why(box(5, 0.9999, {}, { copy: t })), t).toBe("sum or note");
+    for (const t of ["50+12", "0.5", "50+", "50 t", "+50", "1/2", "~30", "20?", "a lot", "$ \\frac{1}{2} $", "SOT", "20x", "=40", "4 or 5", "3d02", "20/17", "$ e^{+} $"]) expect(why(box(5, 0.99, {}, { copy: t })), t).toBe("sum or note");
     for (const t of ["12 toys", "$ 7 $", "27", "/", "+", "||||", "1111 11", "SO", "11x", "1/1", "socks 2"]) expect(isNote(t), t).toBe(false);
     expect(why(box(5, 0.9999, {}, { rowCopy: "Straws 12+28" }))).toBe("sum or note");
   });
 
-  it("shows signs that do not fit the number, even when every reader is sure", () => {
-    expect(why(box(10, 0.9999, {}, { copy: "210" }))).toBe("a digit in front");
-    expect(why(box(10, 0.9999, {}, { copy: "110" }))).toBe(null);
+  it("shows signs that do not fit the number, even when every reader is nearly sure", () => {
+    expect(why(box(10, 0.99, {}, { copy: "210" }))).toBe("a digit in front");
+    expect(why(box(10, 0.99, {}, { copy: "110" }))).toBe(null);
     expect(why(box(1, 0.9999, {}, { tally: [7, 0.95] }))).toBe("one with tallies");
     expect(why(box(4, 0.9999, {}, { tally: [12, 0.995] }))).toBe("tallies do not fit");
     expect(why(box(4, 0.9999, {}, { tally: [9, 0.995] }))).toBe(null); // the counter says five too many on lone numbers
-    expect(why(box(120, 0.9999, {}, { copy: "" }))).toBe("100 not in the copy");
-    expect(why(box(112, 0.9999, {}, { copy: "12" }))).toBe("copy is shorter");
-    expect(why(box(5, 0.9999, {}, { copy: "5 socks" }))).toBe("word");
-    expect(why(box(5, 0.9999, {}, { copy: "5 socks", writeIn: true }))).toBe(null);
+    expect(why(box(120, 0.99, {}, { copy: "" }))).toBe("100 not in the copy");
+    expect(why(box(112, 0.99, {}, { copy: "12" }))).toBe("copy is shorter");
+    expect(why(box(5, 0.99, {}, { copy: "5 socks" }))).toBe("word");
+    expect(why(box(5, 0.99, {}, { copy: "5 socks", writeIn: true }))).toBe(null);
+  });
+
+  it("shows a plus sign however sure the readers are, and nothing else that the copy says of a settled box", () => {
+    const sure = (value: number, copy: string) => why(box(value, 0.999, {}, { copy }));
+    expect([sure(10, "10+"), sure(16, "16+8"), sure(10, "10+11"), sure(50, "$ 50^{+} $")]).toEqual(Array(4).fill("sum or note"));
+    expect([sure(33, "+111 33"), sure(29, "+11111 29"), sure(25, "2.5"), sure(3, "3 III"), sure(120, ""), sure(1, "V")]).toEqual(Array(6).fill(null)); // "+111": crossed tallies
   });
 
   it("shows tallies and marks only when the readers are not sure, and plain numbers only when they strongly disagree", () => {
