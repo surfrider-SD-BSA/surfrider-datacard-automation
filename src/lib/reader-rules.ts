@@ -301,6 +301,7 @@ const OTHER_NOTES = [
   /(?<!\d)[1-9]\s*\/\s*[2-4](?!\d)/,                                    // 1/2
   /(?<![\d/])(?:\d{2}\s*\/\s*\d{1,2}|\d\s*\/\s*(?:\d{2}|[2-9]))(?![\d/])/, // 20/17, 1/5th
   /[?~±≈]\s*\d|\d\s*[?~±≈]|\?/,                                         // 20?, ~30
+  /∞|\\infty/,                                                          // "so many" in one sign: it was read as 0
   /\b(?:a lot|alot|lots|many|tons?|about|approx\w*|around|over|more|less|dozens?|hundreds?|half|yards?|ft|feet)\b/i,
 ];
 /** A plus sign, but not a crossed tally at the edge of the box ("+111 33"). */

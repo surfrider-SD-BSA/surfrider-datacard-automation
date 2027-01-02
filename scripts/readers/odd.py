@@ -22,7 +22,7 @@ PLUS = re.compile(
 )  # 50+12, 50+, +50 (a lone + is often a crossed tally)
 POINT = re.compile(r"(?<![\d.,])\d{1,3}[.][1-9]\d?(?![\d.])|(?<!\d)[.]\s*5(?!\d)")  # 0.5, 1.5, .5
 HALF = re.compile(r"(?<!\d)[1-9]\s*/\s*[2-4](?!\d)")  # 1/2
-ABOUT = re.compile(r"[?~±≈]\s*\d|\d\s*[?~±≈]|\?")  # 20?, ~30
+ABOUT = re.compile(r"[?~±≈]\s*\d|\d\s*[?~±≈]|\?|∞|\\infty")  # 20?, ~30, and "so many" in one sign
 WORD = re.compile(
     r"\b(?:a lot|alot|lots|many|tons?|about|approx\w*|around|over|more|less|dozens?|hundreds?|half|yards?|ft|feet)\b",
     re.I,
@@ -75,6 +75,7 @@ if __name__ == "__main__":
     for t, want in {
         "50+12": 1,
         "0.5": 1,
+        "∞": 1,
         "50+": 1,
         "50 t": 1,
         "12 toys": 0,

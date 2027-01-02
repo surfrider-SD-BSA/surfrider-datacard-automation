@@ -191,7 +191,7 @@ describe("from the readers to a number", () => {
 
 describe("what a person looks at", () => {
   it("knows sums and notes, however the copy spells them", () => {
-    for (const t of ["50+12", "0.5", "50+", "50 t", "+50", "1/2", "~30", "20?", "a lot", "$ \\frac{1}{2} $", "SOT", "20x", "=40", "4 or 5", "3d02", "20/17", "$ e^{+} $"]) expect(why(box(5, 0.99, {}, { copy: t })), t).toBe("sum or note");
+    for (const t of ["50+12", "0.5", "50+", "50 t", "+50", "1/2", "~30", "20?", "a lot", "$ \\frac{1}{2} $", "SOT", "20x", "=40", "4 or 5", "3d02", "20/17", "$ e^{+} $", "∞", "$ \\infty $"]) expect(why(box(5, 0.99, {}, { copy: t })), t).toBe("sum or note");
     for (const t of ["12 toys", "$ 7 $", "27", "/", "+", "||||", "1111 11", "SO", "11x", "1/1", "socks 2"]) expect(isNote(t), t).toBe(false);
     expect(why(box(5, 0.9999, {}, { rowCopy: "Straws 12+28" }))).toBe("sum or note");
   });
@@ -251,6 +251,11 @@ describe("what a person looks at", () => {
   it("shows a box that the scan cuts through, and not a light one that is surely empty", () => {
     expect([17, 0].map((v) => why(box(v, 0.999, {}, { cutOff: true })))).toEqual(["readers disagree", "readers disagree"]);
     expect(why(box(0, 0.999, {}, { cutOff: true, faint: true }))).toBe(null);
+  });
+
+  it("never lets the limit cut an infinity sign, which is read as 0", () => {
+    const many = Array.from({ length: MOST_SHOWN + 10 }, () => box(7, 0.9, {}, { copy: "|||| ||" })), sign = box(0, 0.9999, { count: [0, 0.79] }, { copy: "∞" });
+    expect(readCleanup([...many, sign]).at(-1)).toMatchObject({ value: 0, why: "sum or note" });
   });
 
   it("sees one number written over two rows", () => {
