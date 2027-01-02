@@ -166,8 +166,9 @@ export const EMPTY_SURE = 0.98;
  * was left out on the 4,125 test boxes and on 13 whole cleanups, and the same
  * numbers come out and no more mistakes get past a person (31 December 2026).
  *
- * - Very sure of a number: nothing is copied. Its tallies are counted under 10;
- *   the count is not compared with a larger number beyond 15 (`mustSee`), and
+ * - Very sure of a number: copied only to find a plus sign ("10+" was read as 10
+ *   and nobody was shown it), not for a 0. Its tallies are counted
+ *   under 10; the count is not compared with a larger number beyond 15 (`mustSee`), and
  *   from 10 on it found nothing.
  * - As good as certain (`certain`): nothing at all. Without those counts the same
  *   numbers come out, 45 mistakes get past a person instead of 46 on the 13
@@ -183,7 +184,7 @@ export const EMPTY_SURE = 0.98;
 export function checksFor(b: ReadBox, writeInRow: boolean): { tally: boolean; copy: boolean; rowCopy: boolean } {
   if (empty(b)) return { tally: false, copy: false, rowCopy: false };
   const sure = settled(b), a = get(b, "clean2"), c = get(b, "count"), same = a[0] === c[0] && Math.min(a[1], c[1]) >= 0.95;
-  return { tally: !certain(b) && (!sure || (a[0] > 0 && a[0] < 10)), copy: !sure && !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
+  return { tally: !certain(b) && (!sure || (a[0] > 0 && a[0] < 10)), copy: sure ? !b.faint && a[0] > 0 : !(b.faint && same), rowCopy: !(sure || b.faint || (same && a[0] < 10)) || writeInRow };
 }
 
 const BUT_LAST = VOTE.filter((r) => r !== "bigrow");
@@ -279,6 +280,8 @@ const OTHER_NOTES = [
   /[?~±≈]\s*\d|\d\s*[?~±≈]|\?/,                                         // 20?, ~30
   /\b(?:a lot|alot|lots|many|tons?|about|approx\w*|around|over|more|less|dozens?|hundreds?|half|yards?|ft|feet)\b/i,
 ];
+/** A plus sign, but not a crossed tally at the edge of the box ("+111 33"). */
+const isPlus = (t: string) => t.includes("+") && isSum(t.replace(/(?<!\d\s*)\+\s*1+(?!\d)/g, " "));
 const isSum = (t: string) => PLUS.some((r) => r.test(t));
 /** A sum, a half, "about 30", "a lot": something a single number cannot say. */
 export const isNote = (t: string) => isSum(t) || OTHER_NOTES.some((r) => r.test(t));
@@ -301,9 +304,13 @@ function onlyStrokes(t: string, ours: number): boolean {
 
 /** Signs that a person must look, however sure the readers are. */
 function mustSee(b: ReadBox, ours: number): Why | null {
-  const [c, sure] = b.tally ?? [0, 0], s = String(ours), t = b.copy === null ? s : cleanCopy(b.copy);
+  // Of a box the first two readers settled only a plus sign counts: on 17 cleanups the copy's
+  // other signs found no mistake there, and the plus a "10+" nobody was shown (1 January 2027).
+  const copy = settled(b) ? null : b.copy;
+  const [c, sure] = b.tally ?? [0, 0], s = String(ours), t = copy === null ? s : cleanCopy(copy);
+  if (copy !== b.copy && !b.faint && isPlus(cleanCopy(b.copy!))) return "sum or note";
   if (isNote(t) || isSum(cleanCopy(b.rowCopy))) return "sum or note";
-  if (!b.writeIn && hasWord(b.copy ?? "")) return "word";
+  if (!b.writeIn && hasWord(copy ?? "")) return "word";
   if (ours > 0 && allDigits(t) && t.length === s.length + 1 && t.endsWith(s) && t[0] !== "1") return "a digit in front"; // "~10" copied 210
   if (ours === 1 && c >= 5 && c !== 6 && sure >= 0.9) return "one with tallies";
   if (c >= 5 && c <= 15 && ours > 0 && c !== ours && c !== ours + 5 && sure >= 0.99) return "tallies do not fit";

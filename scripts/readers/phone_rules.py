@@ -101,14 +101,33 @@ def strokes(t, ours):
     return not (digits_only(t) and int(t) == ours)
 
 
+def copied(b, o):
+    """The copies as the app has them (checksFor): a box it does not ask for reads as our own number, a row as nothing."""
+    (a, x), (c, y) = b["reads"]["clean2"], b["reads"]["count"]
+    sure, same, light = settled(b), a == c and min(x, y) >= 0.95, b.get("faint")
+    row = b["writein"] or not (sure or light or (same and a < 10))
+    return str(o) if sure or (light and same) else b["copy"], b["row"] if row else ""
+
+
+def plus(t):
+    """A plus sign, but not a crossed tally at the edge of the box ("+111 33")."""
+    return "+" in t and "plus" in odd.why(
+        re.sub(r"(\d\s*)?\+\s*1+(?!\d)", lambda m: m[0] if m[1] else " ", t)
+    )
+
+
 def always(b, o):
-    t, r = odd.clean(b["copy"]), odd.clean(b["row"])
+    copy, row = copied(b, o)
+    t, r = odd.clean(copy), odd.clean(row)
     c, cc = b.get("tally") or (0, 0)
     digits = re.sub(r"\D", "", t)
     s = str(o)
+    # of a box the first two readers settle only a plus sign counts: "10+" read as 10
+    if settled(b) and o > 0 and not b.get("faint") and plus(odd.clean(b["copy"])):
+        return "sum or note"
     if odd.box(t) or "plus" in odd.row(r):
         return "sum or note"
-    if word(b["copy"]) and not b["writein"]:
+    if word(copy) and not b["writein"]:
         return "word"
     if o > 0 and digits_only(t) and len(t) == len(s) + 1 and t.endswith(s) and t[0] != "1":
         return "a digit in front"
