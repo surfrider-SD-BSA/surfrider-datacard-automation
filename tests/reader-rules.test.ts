@@ -51,13 +51,19 @@ describe("from the readers to a number", () => {
     expect(readCleanup([{ ...b([0, 0.998]), things: 2 }])[0]).toEqual({ value: 2, why: "word", sure: 0 });
   });
 
-  it("takes the first reader's word for a number it is as good as certain of", () => {
-    const b = (clean2: Reading, count?: Reading): ReadBox => ({ card: "1", row: 1, reads: { clean2, ...(count && { count }) }, tally: [0, 0.9], copy: "14", rowCopy: "", writeIn: false });
-    expect([b([14, 0.9999]), b([14, 0.9998]), b([0, 0.9999])].map(askSecond)).toEqual([false, true, true]);
-    expect(settled(b([14, 0.9999]))).toBe(true);
-    expect([b([4, 0.9999]), b([4, 0.9998], [4, 0.9999])].map((x) => checksFor(x, false).tally)).toEqual([false, true]);
-    expect(readCleanup([b([14, 0.9999])])).toEqual(readCleanup([b([14, 0.9999], [14, 0.9999])]));
-    expect(() => answer(b([14, 0.9998]))).toThrow(/has not read/);
+  it("asks the second reader however sure the first is, and counts no tallies where it agrees", () => {
+    const b = (clean2: Reading, count: Reading): ReadBox => ({ ...box(0, 1), reads: { clean2, count } });
+    expect([b([14, 0.9999], [14, 0.999]), b([8, 1], [8, 0.999])].map(askSecond)).toEqual([true, true]);
+    expect([b([8, 1], [8, 0.999]), b([8, 0.999], [8, 0.999]), b([8, 1], [2, 0.6])].map((x) => checksFor(x, false).tally)).toEqual([false, true, true]);
+  });
+
+  it("shows a number where both readers that see the tallies are very sure of another", () => {
+    // 58, of eleven fives and three, the 8 in two loops: a card of August 2024 that nobody would have been shown.
+    const reads = { clean2: [50, 0.99997], count: [58, 0.9994], full: [50, 0.999], hard: [50, 0.999], crowd: [50, 0.999], soup: [50, 0.999], more: [50, 0.92], marks: [58, 0.9997], bigrow: [50, 0.999] } satisfies ReadBox["reads"];
+    const ask = (r: ReadBox["reads"]) => readCleanup([{ ...box(50, 1, {}, { copy: "50" }), reads: r }])[0]!.why;
+    expect(ask(reads)).toBe("readers disagree");
+    expect(ask({ ...reads, marks: [50, 0.999] })).toBe(null);
+    expect(ask({ ...reads, count: [58, 0.9] })).toBe(null);
   });
 
   it("asks a third reader, and the other six only when it does not agree", () => {
