@@ -331,6 +331,8 @@ function digitInFront(b: ReadBox, ours: number): boolean {
  * person instead of 55 (31 December 2026).
  */
 const FAINT_DOUBT = 0.45;
+/** Light marks that the two call nothing are not worth a look up to this: none of those looks found a mistake on the 13 cleanups (1 January 2027). */
+const NOTHING_THERE = 0.2;
 /**
  * The places that are left go to the boxes with tallies or an odd mark that the
  * readers are least sure of, and only above this. Nearly sure ones filled the
@@ -353,14 +355,16 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
     }
     const unread = b.below || (values[i] === 0 && b.beside); // words that no reader made a number of
     if (empty(b) && !unread) return;
-    // "Duct tape 1, confetti 100" was read as 1: several things in one row are a sum.
-    const v = values[i]!, sign = v > 0 && (b.named ?? 0) > 1 ? "sum or note" : mustSee(b, v) ?? (unread ? "word" : null);
+    // "Duct tape 1, confetti 100" was read as 1: several things in one row are a sum. Not with a plain ink number in
+    // the box, that is the total: of 38 such looks on the 13 cleanups none found a mistake, all 7 that this
+    // reason found were in rows without one; nor was one clearly wrong on four cleanups of 2026 (1 January 2027).
+    const v = values[i]!, sign = v > 0 && b.faint && (b.named ?? 0) > 1 ? "sum or note" : mustSee(b, v) ?? (unread ? "word" : null);
     if (sign) { out[i]!.why = sign; always++; return; }
     if (settled(b)) return;
     if (b.faint) {
       const d = doubt(b, FIRST, v);
       if (d > FAINT_DOUBT) { if ((secondLook(b, v) ?? 0) < AGAIN_SURE) out[i]!.why = "readers disagree"; }
-      else if (d > 0.01) line.push({ i, doubt: d });
+      else if (d > 0.01 && (v > 0 || d > NOTHING_THERE)) line.push({ i, doubt: d });
       return;
     }
     const d = doubt(b, DOUBT, v);

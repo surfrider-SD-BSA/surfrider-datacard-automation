@@ -15,6 +15,7 @@ DOUBT = ("marks", "full", "hard", "bigrow", "soup", "crowd", "soup4")
 TALLY = ("more", "count", "marks", "full", "hard", "bigrow", "soup")
 SURE, CAP = 0.995, 40
 FAINT_SHOW, FAINT_LINE = 0.45, 0.01
+NOTHING_THERE = 0.2  # light marks the first two readers call nothing: no look up to this
 AGAIN_ASK, AGAIN_SURE = 0.0025, 0.99  # the second look at light pencil (1 Jan 2027)
 WORTH_A_LOOK = 0.02  # tallies and odd marks the readers are surer of are not shown
 
@@ -174,9 +175,9 @@ def cleanup(boxes):
             continue  # "paint roller" and no number: one of each thing
         w = (
             "sum or note"
-            if b.get("listed", 0) > 1 and o[k] > 0 and not b["slash"]
+            if b.get("listed", 0) > 1 and o[k] > 0 and not b["slash"] and b.get("faint")
             else always(b, o[k])
-        )  # "duct tape 1, confetti 100" is a sum
+        )  # "duct tape 1, confetti 100" is a sum; with a plain ink number in the box that is the total
         # writing under the last row, or in an "Other" row we call empty (writtenBelow, writtenBeside in the app)
         w = w or ("word" if b.get("below") or (o[k] == 0 and b.get("note")) else None)
         if w:
@@ -189,7 +190,7 @@ def cleanup(boxes):
             if d > FAINT_SHOW:
                 if (second_look(b, o[k]) or 0) < AGAIN_SURE:
                     why[k] = "readers disagree"
-            elif d > FAINT_LINE:
+            elif d > FAINT_LINE and (o[k] > 0 or d > NOTHING_THERE):
                 line.append((d, k))
             continue
         d = share(b["reads"], DOUBT, o[k])
