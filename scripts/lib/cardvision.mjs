@@ -210,6 +210,13 @@ function bannerRows(img, x0, x1, y0, y1) {
     for (let x = x0; x < x1; x++) if (img.gray[off + x] < ink) dark++;
     out[y - y0] = dark > span * 0.5 ? 1 : 0;
   }
+  // The table's own lines are 1 to 3 rows deep; see bannerRows in src/lib/image.ts.
+  for (let from = 0; from < out.length; ) {
+    let to = from;
+    while (to < out.length && out[to] === out[from]) to++;
+    if (out[from] && to - from < 8) out.fill(0, from, to);
+    from = to;
+  }
   return out;
 }
 
