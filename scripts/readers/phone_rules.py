@@ -60,8 +60,13 @@ def vote(r):
     return top(small) if best >= 1000 and small else best  # 1,000 or more is never believed
 
 
+def says_none(b):
+    """ "N/A" in the box: nothing of this was found (saysNone in the app)."""
+    return bool(re.search(r"^n\s*[/\\|]\s*a\s*\.?$", odd.clean(b.get("copy") or ""), re.I))
+
+
 def answer(b):
-    if b.get("slash"):
+    if b.get("slash") or says_none(b):
         return 0
     r = b["reads"]
     if settled(b) or b.get("faint"):
@@ -202,6 +207,8 @@ def cleanup(boxes):
         if w:
             why[k] = w
             continue
+        if says_none(b):
+            continue
         if (b.get("nextdoor") and o[k] > 0) or (
             b.get("cutoff") and (o[k] > 0 or not b.get("faint") or not settled(b))
         ):
@@ -231,6 +238,6 @@ def cleanup(boxes):
         why.setdefault(k, "tally or mark")
     for k, b in boxes.items():
         sure = second_look(b, o[k])
-        if sure is not None and sure < 0.5:
+        if sure is not None and sure < 0.5 and not says_none(b):
             why.setdefault(k, "readers disagree")
     return o, why

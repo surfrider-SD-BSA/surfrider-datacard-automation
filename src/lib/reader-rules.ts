@@ -241,8 +241,16 @@ function surest(b: ReadBox, who: readonly Reader[]): number {
   return best;
 }
 
+/**
+ * "N/A" in the box: nothing of this was found. The number readers were never
+ * taught it and made 114, 4 and 0 of it, and it took one of a person's looks; the
+ * copy had all six of one card right. In 7,000 copies of other boxes, on 17
+ * cleanups, it never says so (1 January 2027).
+ */
+export const saysNone = (b: ReadBox) => /^n\s*[/\\|]\s*a\s*\.?$/i.test(cleanCopy(b.copy ?? ""));
+
 export function answer(b: ReadBox): number {
-  if (b.slash || empty(b)) return 0;
+  if (b.slash || empty(b) || saysNone(b)) return 0;
   if (settled(b) || b.faint) return get(b, "clean2")[0];
   let v = surest(b, VOTE);
   if (v >= 1000) { // never believed: the readers that say less decide
@@ -375,7 +383,7 @@ const WORTH_A_LOOK = 0.02;
 /** Every box of one cleanup: its number, and why a person looks at it (null: nobody has to). Same order as given. */
 export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   const values = boxes.map(answer), at = new Map(boxes.map((b, i) => [`${b.card}:${b.row}`, values[i]!]));
-  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash ? 1 : 1 - doubt(b, emptyAlone(b) ? ["clean2"] : settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
+  const out: BoxAnswer[] = boxes.map((b, i) => ({ value: values[i]!, why: null, sure: b.slash || saysNone(b) ? 1 : 1 - doubt(b, emptyAlone(b) ? ["clean2"] : settled(b) || b.faint || empty(b) ? FIRST : VOTE, values[i]!) })), line: { i: number; doubt: number }[] = [];
   let always = 0;
   boxes.forEach((b, i) => {
     if (values[i] === 0 && b.things) { // "paint roller" and no number: the sheets count one of each thing
@@ -390,6 +398,7 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
     // reason found were in rows without one; nor was one clearly wrong on four cleanups of 2026 (1 January 2027).
     const v = values[i]!, sign = v > 0 && b.faint && (b.named ?? 0) > 1 ? "sum or note" : mustSee(b, v) ?? (unread ? "word" : null);
     if (sign) { out[i]!.why = sign; always++; return; }
+    if (saysNone(b)) return;
     // A 7 with the scan's edge through it was read as 0, so a 0 in ink is shown there too.
     if ((b.nextDoor && v > 0) || (b.cutOff && (v > 0 || !b.faint || !settled(b)))) { out[i]!.why = "readers disagree"; return; }
     if (settled(b)) return;
@@ -406,7 +415,7 @@ export function readCleanup(boxes: readonly ReadBox[]): BoxAnswer[] {
   });
   line.sort((a, b) => b.doubt - a.doubt);
   for (const { i } of line.filter((l) => l.doubt > WORTH_A_LOOK).slice(0, Math.max(0, MOST_SHOWN - always))) out[i]!.why ??= "tally or mark";
-  boxes.forEach((b, i) => { if ((secondLook(b, values[i]!) ?? 1) < 0.5) out[i]!.why ??= "readers disagree"; });
+  boxes.forEach((b, i) => { if (!saysNone(b) && (secondLook(b, values[i]!) ?? 1) < 0.5) out[i]!.why ??= "readers disagree"; });
   return out;
 }
 
