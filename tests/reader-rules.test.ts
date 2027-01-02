@@ -286,4 +286,14 @@ describe("what a person looks at", () => {
     expect(readCleanup([tally])[0]!.why).toBe("tally or mark");
     expect(readCleanup([...words, tally]).at(-1)!.why).toBe(null);
   });
+
+  // The phone copies such a box with fewer squares of its paper shown (`HandReaders.plus`), which is only right while this holds.
+  it("looks in the copy of a box the first two settled for nothing but a plus sign and N/A", () => {
+    for (const value of [1, 4, 10, 12, 60, 117]) for (const rest of [{}, { writeIn: true, things: 2, named: 1 }, { unfound: true }, { tally: [3, 0.99] as Reading }]) {
+      const say = (copy: string) => readCleanup([box(value, 0.999, {}, { ...rest, copy })])[0]!;
+      for (const copy of ["", "?", "7.", "1111 4", "|||| ||", "50 bags", "2\n3", "71 21"]) expect(say(copy), `${value}: ${copy}`).toEqual(say(String(value)));
+      expect(say("10+").why).toBe("sum or note");
+      if (!("writeIn" in rest)) expect(say("N/A").value).toBe(0); // in a write-in row the things named are counted all the same
+    }
+  });
 });

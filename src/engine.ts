@@ -790,7 +790,9 @@ function handUnsettled() {
   const all = [...state.handBoxes.values()], at = (b: ReadBox) => [Number(b.card), b.row];
   const need = all.map((b) => { const c = checksFor(b, WRITE_IN_ROWS.has(b.row)); return { ...c, rowCopy: c.rowCopy || mayHoldWords(b) }; });
   const check = Object.fromEntries((["tally", "copy", "rowCopy"] as const).map((k) => [k, all.filter((_, i) => need[i]![k]).map(at)]));
-  return { boxes: all.filter((b) => !settled(b) && !b.faint).map(at), ...check };
+  // A copy of a settled box is only searched for a plus sign: the phone has a quicker way for those.
+  const copy = all.filter((_, i) => need[i]!.copy);
+  return { boxes: all.filter((b) => !settled(b) && !b.faint).map(at), ...check, plus: copy.filter(settled).map(at), copy: copy.filter((b) => !settled(b)).map(at) };
 }
 
 /** After the third: the boxes it does not agree on, which the other six read. */
