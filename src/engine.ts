@@ -34,6 +34,7 @@ import { decodeModel, type DigitModel } from "./lib/digits";
 import {
   assembleCard,
   cellsForSide,
+  markCutOff,
   type ExtractedCard,
   type ExtractedCell,
   type PageCells,
@@ -237,7 +238,7 @@ function rankedCells() {
     all.map(({ cell }) => cell.row),
     all.map(({ card, cell }) => state.others.get(`${card.cardNumber}:${cell.row}`)),
   );
-  return all.map((x, i) => ({ ...x, accepted: accepted[i]! }));
+  return all.map((x, i) => ({ ...x, accepted: accepted[i]! && !x.cell.cutOff }));
 }
 
 /** Card 1 is column C, and the mapping is never inferred from anything else. */
@@ -462,8 +463,9 @@ async function process(params: ProcessParams) {
       trusted: registered.trusted,
       bannerOverlap: registered.bannerOverlap,
       ruleOverlap: registered.ruleOverlap,
+      cutOff: registered.paper !== null,
       cells: registered.trusted
-        ? cellsForSide(registered.image, pageNumber, refs.maps[registered.side], registered.side, refs.digits, rows, refs.images[registered.side])
+        ? markCutOff(cellsForSide(registered.image, pageNumber, refs.maps[registered.side], registered.side, refs.digits, rows, refs.images[registered.side]), refs.maps[registered.side], registered.paper)
         : [],
     });
   });
@@ -727,7 +729,7 @@ function handStart() {
     for (const cell of card.cells) {
       if (!cell.rowCut) throw new Error("the scan was read without its rows");
       state.handBoxes.set(`${card.cardNumber}:${cell.row}`, {
-        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: null, rowCopy: "", writeIn: false, unfound: !!cell.unfound, faint: !cell.hasValue,
+        card: String(card.cardNumber), row: cell.row, reads: {}, tally: null, copy: null, rowCopy: "", writeIn: false, unfound: !!cell.unfound, faint: !cell.hasValue, cutOff: !!cell.cutOff,
       });
     }
   }

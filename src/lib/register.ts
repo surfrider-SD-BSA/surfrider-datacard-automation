@@ -101,6 +101,8 @@ export interface RegisteredPage {
   ruleOverlap: number;
   /** False when the page could not be placed well enough to crop cells from. */
   trusted: boolean;
+  /** Where the sheet ends, when an edge was cut off with some of the boxes (`registerCutOff`); else null. */
+  paper: PaperEdges | null;
   /** What the cheap side classifier saw. Reported, not acted on -- see `classifyPage`. */
   classification: {
     banner: number;
@@ -108,6 +110,9 @@ export interface RegisteredPage {
     agree: boolean;
   };
 }
+
+/** How far above the first row the section banner over it reaches, with some to spare. */
+const BANNER_ABOVE = 72;
 
 /**
  * The region alignment is fitted on: the cells themselves, plus enough above
@@ -130,7 +135,7 @@ export function alignmentWindow(map: CellMap): Rect {
   // the window is opened upward to include it. On this card the banner starts
   // 63px above the first front row and 70px above the first back row, so 72 is
   // the smallest padding that takes in both.
-  const pad = 72;
+  const pad = BANNER_ABOVE;
   return {
     x: Math.max(0, x0 - 8),
     y: Math.max(0, y0 - pad),
@@ -186,7 +191,7 @@ export function referenceTargets(
  * match would let every page through unverified -- which is the one outcome
  * this function exists to prevent.
  */
-export function bannerOverlap(registered: GrayImage, target: ReferenceTarget): number {
+export function bannerOverlap(registered: GrayImage, target: ReferenceTarget, paper: PaperEdges | null = null): number {
   const { window, blocks, banners } = target;
   let worst = 1;
   let checked = 0;
@@ -194,7 +199,8 @@ export function bannerOverlap(registered: GrayImage, target: ReferenceTarget): n
   for (const [i, b] of blocks.entries()) {
     if (!banners[i]!.some((v) => v)) continue;
     const rows = bannerRows(registered, b.x0, b.x1, window.y, window.y + window.height);
-    worst = Math.min(worst, maskOverlap(banners[i]!, rows));
+    const from = paper ? Math.max(0, Math.ceil(paper.y0 - window.y)) : 0, to = paper ? Math.max(0, Math.floor(paper.y1 - window.y)) : rows.length;
+    worst = Math.min(worst, maskOverlap(banners[i]!.slice(from, to), rows.slice(from, to)));
     checked++;
   }
   return checked > 0 ? worst : 0;
@@ -230,7 +236,7 @@ function median(values: Float64Array, x0: number, x1: number): number {
  * it is there against the page's own background, relative to the template.
  * The weakest line decides: one missing is enough to mean the page is out.
  */
-export function ruleOverlap(registered: GrayImage, target: ReferenceTarget): number {
+export function ruleOverlap(registered: GrayImage, target: ReferenceTarget, paper: PaperEdges | null = null): number {
   const { image: reference, window } = target;
   const y1 = Math.min(reference.height, registered.height, window.y + window.height);
   const x0 = window.x;
@@ -242,6 +248,7 @@ export function ruleOverlap(registered: GrayImage, target: ReferenceTarget): num
 
   let worst = Infinity;
   for (const x of strongRules(ref, x0, x1)) {
+    if (paper && (x < paper.x0 || x > paper.x1)) continue;
     let found = 0;
     for (let k = Math.max(x0, x - RULE_SLACK); k <= Math.min(x1 - 1, x + RULE_SLACK); k++) {
       found = Math.max(found, page[k]!);
@@ -251,6 +258,14 @@ export function ruleOverlap(registered: GrayImage, target: ReferenceTarget): num
     worst = Math.min(worst, (found - pageBase) / want);
   }
   return Number.isFinite(worst) ? Math.max(0, worst) : 0;
+}
+
+/** The part of the template that is certain to be on the scanned sheet. */
+export interface PaperEdges {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
 }
 
 /** How far from its template position a line may be found, in pixels. */
@@ -438,6 +453,15 @@ export function registerByBlock(
   return { ...fit, image, bannerOverlap: bannerOverlap(image, target), ruleOverlap: ruleOverlap(image, target) };
 }
 
+/** How much wider than the card a scan is before the card is looked for in its middle. */
+const WIDE_BED = 1.2;
+
+/** The middle columns of a wide scan, the card's width and 100 to spare on both sides. */
+const middleOf = (width: number, card: number): [number, number] => {
+  const x0 = Math.max(0, Math.round((width - card) / 2) - 100);
+  return [x0, Math.min(width, x0 + card + 200)];
+};
+
 /** The columns `x0`-`x1` of an image, full height. */
 function strip(img: GrayImage, x0: number, x1: number): GrayImage {
   const width = x1 - x0;
@@ -446,6 +470,79 @@ function strip(img: GrayImage, x0: number, x1: number): GrayImage {
     data.set(img.data.subarray(y * img.width + x0, y * img.width + x1), y * width);
   }
   return { width, height: img.height, data };
+}
+
+/**
+ * A page that does not fit, straightened up and judged by what is on the paper.
+ *
+ * A card that goes through the scanner crooked comes out with an edge cut off,
+ * and leaning. The printed line or banner at that edge is then nowhere to be
+ * found, and the other lines are smeared over a few columns. The page was
+ * refused, and a person had to type all of it with nearly every box there.
+ *
+ * Only ever reached from failure, and held to `MIN_CUT_RULE`, twice what a whole
+ * page needs: a page out sideways has its lines in the wrong place, not missing.
+ * The boxes past the edge are marked (`markCutOff`) and a person sees them.
+ */
+function registerCutOff(
+  fit: ReturnType<typeof registerPage>,
+  target: ReferenceTarget,
+  /** Its image is the sheet placed in one piece, not two halves joined. */
+  onePiece: boolean,
+): (ReturnType<typeof registerPage> & { paper: PaperEdges }) | null {
+  const { image: reference, window } = target, bottom = window.y + window.height, mid = window.y + window.height / 2;
+  const judged = (image: GrayImage, x: PageTransform["x"], lean: number) => {
+    // Levelling the page brought white corners in, and so does standing it up.
+    const { width, height } = fit.levelled, { y } = fit.transform, tilt = Math.tan((Math.abs(fit.skewDegrees) * Math.PI) / 180) / 2;
+    const side = tilt * height + 2, end = tilt * width + 2, more = (Math.abs(lean) * window.height) / 2;
+    const paper = { x0: (side - x.offset) / x.scale + more, x1: (width - 1 - side - x.offset) / x.scale - more, y0: (end - y.offset) / y.scale, y1: (height - 1 - end - y.offset) / y.scale };
+    if (Math.min(bottom, paper.y1) - Math.max(window.y, paper.y0) < MOST_OF_IT * window.height) return null;
+    if (Math.max(paper.x0 - window.x, window.x + window.width - paper.x1) > window.width * MOST_LOST) return null;
+    const rules = ruleOverlap(image, target, paper), banners = bannerOverlap(image, target, paper);
+    return rules >= MIN_CUT_RULE && banners >= MIN_BANNER_OVERLAP ? { ...fit, image, transform: { ...fit.transform, x }, paper, bannerOverlap: banners, ruleOverlap: rules } : null;
+  };
+  const asItIs = judged(fit.image, fit.transform.x, 0);
+  if (asItIs) return asItIs;
+
+  // Standing up, each line is in one column: the sharpest profile there is.
+  let upright = fit.image, lean = 0, sharpest = -1;
+  for (let k = -LEANS; k <= LEANS; k++) {
+    const image = k === 0 ? fit.image : shear(fit.image, k * LEAN_STEP, mid), columns = colProfile(image, window.y, bottom);
+    let sharp = 0;
+    for (let x = 1; x < columns.length; x++) sharp += (columns[x]! - columns[x - 1]!) ** 2;
+    if (sharp > sharpest) { sharpest = sharp; upright = image; lean = k * LEAN_STEP; }
+  }
+  // It was placed sideways by its smeared lines, so that is done over; and a card on a wide scanner bed lay
+  // further over than the first search goes.
+  const again = fitAxis(colProfile(reference, window.y, bottom), colProfile(upright, window.y, bottom), window.x, window.x + window.width, { maxScaleDeviation: 0.03, maxOffset: 120 });
+  const { x: before, y } = fit.transform, x = { scale: before.scale * again.scale, offset: before.scale * again.offset + before.offset, score: again.score };
+  // From the sheet itself where that can be done: what the first placing left out at the side is still on it.
+  const placedAgain = onePiece
+    ? resampleToReference(shear(fit.levelled, (lean * before.scale) / y.scale, y.scale * mid + y.offset), reference.width, reference.height, { x, y })
+    : resampleToReference(upright, reference.width, reference.height, { x: again, y: { scale: 1, offset: 0, score: 1 } });
+  return judged(placedAgain, x, lean);
+}
+const MIN_CUT_RULE = 0.5;
+/** How much of the grid's height has to be on the paper. */
+const MOST_OF_IT = 0.9;
+/** How much of its width may be past one side: 80 pixels. Number boxes are 100 wide, and one that is gone altogether would be a 0. */
+const MOST_LOST = 0.056;
+/** Sideways per pixel down, a ninth of a degree at a time up to a degree and a half either way. */
+const LEAN_STEP = 0.002, LEANS = 13;
+
+/** Whether every box is on the paper; `alignmentWindow` is them and this much more. */
+function holdsGrid(paper: PaperEdges, w: Rect): boolean {
+  return paper.x0 <= w.x + 8 && paper.x1 >= w.x + w.width - 8 && paper.y0 <= w.y + BANNER_ABOVE && paper.y1 >= w.y + w.height - 8;
+}
+
+/** Every row moved sideways by how far it is from `mid`, so that leaning lines stand up. */
+function shear(img: GrayImage, lean: number, mid: number): GrayImage {
+  const { width, height, data } = img, out = new Uint8Array(width * height).fill(255);
+  for (let y = 0; y < height; y++) {
+    const by = Math.round(lean * (y - mid)), from = Math.max(0, by), to = Math.min(width, width + by);
+    out.set(data.subarray(y * width + from, y * width + to), y * width + from - by);
+  }
+  return { width, height, data: out };
 }
 
 interface Placement {
@@ -513,11 +610,28 @@ export function registerAgainstBestSide(
     }
   }
 
+  // A card in the middle of a wide scanner bed starts further over than the search goes.
+  const middle = img.width > WIDE_BED * targets.front.image.width ? strip(img, ...middleOf(img.width, targets.front.image.width)) : null;
+  if (!placed(fit) && middle) {
+    for (const candidate of ["front", "back"] as const) {
+      const attempt = registerPage(middle, targets[candidate]);
+      if (better(attempt, fit)) {
+        side = candidate;
+        fit = attempt;
+      }
+    }
+  }
+
   // Placed, but not as one piece: a photographed card is rarely flat.
+  const whole = fit;
   if (!placed(fit)) {
     const byBlock = registerByBlock(fit, targets[side]);
     if (better(byBlock, fit)) fit = byBlock;
   }
+
+  // Cut off at an edge, or leaning. In one piece as well: fitting the halves of a leaning page twists them apart.
+  const cutOff = placed(fit) ? null : [fit, whole].map((f) => registerCutOff(f, targets[side], f === whole)).reduce((a, b) => (a && b ? (better(b, a) ? b : a) : a ?? b));
+  if (cutOff) fit = cutOff;
 
   // Still nothing. Before refusing the page, try it the other ways up.
   //
@@ -550,12 +664,13 @@ export function registerAgainstBestSide(
     bannerOverlap: fit.bannerOverlap,
     ruleOverlap: fit.ruleOverlap,
     trusted: placed(fit),
+    paper: cutOff && fit === cutOff && !holdsGrid(cutOff.paper, targets[side].window) ? cutOff.paper : null,
     classification: { banner: cls.banner, footer: cls.footer, agree: cls.agree },
   };
 }
 
 export interface PairingProblem {
-  kind: "odd-page-count" | "sequence-break" | "misaligned-page";
+  kind: "odd-page-count" | "sequence-break" | "misaligned-page" | "cut-off-page";
   message: string;
   pages: number[];
 }
@@ -571,6 +686,8 @@ export interface PageForPairing {
   trusted: boolean;
   bannerOverlap: number;
   ruleOverlap?: number;
+  /** Some of its boxes are past the edge of the scan (`RegisteredPage.paper`). */
+  cutOff?: boolean;
 }
 
 export interface CardPages<P extends PageForPairing = RegisteredPage> {
@@ -623,6 +740,14 @@ export function pairIntoCards<P extends PageForPairing>(
           `because they would be read from the wrong part of the page. Check ` +
           `it is a data card, right way up, and scanned whole -- two cards fed ` +
           `through together will do this.`,
+        pages: [p.pageNumber],
+      });
+    } else if (p.cutOff) {
+      problems.push({
+        kind: "cut-off-page",
+        message:
+          `Page ${p.pageNumber} went through the scanner crooked and an edge of it is cut off. ` +
+          `What is on the page was read. Check the boxes along that edge against the paper card.`,
         pages: [p.pageNumber],
       });
     }

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { CellMap } from "../src/lib/cells";
 import { decodeModel, OVERSEGMENTED_CONFIDENCE } from "../src/lib/digits";
 import { WRITE_IN_ROWS } from "../src/lib/writeins";
-import { cellsForSide, viewRect } from "../src/lib/extract";
+import { cellsForSide, markCutOff, viewRect } from "../src/lib/extract";
 import type { GrayImage } from "../src/lib/image";
 import { cutRow, rightColumnStart } from "../src/lib/reader-pictures";
 import { isAutoAccepted, prefillFor } from "../src/lib/prefill";
@@ -309,5 +309,18 @@ describe("a 1 made of printing or a pen line, not a digit", () => {
     const reading = read(page(4, total.y + 8, total.y + total.height - 8));
     expect(reading.value).toBe(1);
     expect(reading.confidence).toBeLessThanOrEqual(OVERSEGMENTED_CONFIDENCE);
+  });
+});
+
+describe("markCutOff", () => {
+  it("marks the boxes past the edge of the scan, and the tally space only where there is no number", () => {
+    const left = map.cells.find((c) => c.column === "left")!, right = map.cells.find((c) => c.column === "right")!;
+    const cells = (hasValue: boolean) => [left, right].map((c) => ({ row: c.row, hasValue }) as ReturnType<typeof cellsForSide>[number]);
+    const sheet = { x0: 0, x1: 5000, y0: 0, y1: 5000 }, marked = (hasValue: boolean, paper: typeof sheet | null) => markCutOff(cells(hasValue), map, paper).map((c) => !!c.cutOff);
+    expect(marked(true, null)).toEqual([false, false]);
+    expect(marked(true, sheet)).toEqual([false, false]);
+    expect(marked(true, { ...sheet, x1: right.total.x + 50 })).toEqual([false, true]);
+    expect(marked(true, { ...sheet, x0: left.tally.x + 50 })).toEqual([false, false]);
+    expect(marked(false, { ...sheet, x0: left.tally.x + 50 })).toEqual([true, false]);
   });
 });
