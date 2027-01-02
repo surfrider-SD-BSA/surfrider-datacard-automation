@@ -32,6 +32,10 @@ from coremltools.converters.mil.mil import types
 from coremltools.models.utils import MultiFunctionDescriptor, save_multifunction
 
 PIECES, WORDS, RANK = [448, 640, 768, 1040], [192, 320], 64
+# The chip has 2 MB of fast memory for one step, and larger tables go through the phone's slow memory. Those of 1040 pieces are
+# 2.1 MB and more, so the pieces stay in these parts all the way, which are the same sums and give the same numbers to the
+# last digit, in a fifth less time. Nearly all are multiples of 16: in two parts of 520 a file took ten times as long.
+PARTS = {1040: [256, 256, 256, 272]}
 source = Path(sys.argv[1])
 out = (
     Path(sys.argv[2])
@@ -94,23 +98,24 @@ def rms(x, name):
 
 def looked(q, k, v, shares, scale, mask=None):
     """Attention, a head at a time and the looked-at places first: a quarter less time in all than every head at once.
-    q, k, v: heads, numbers a head, 1, places; `shares` heads have a key and a value in common."""
-    heads = q.shape[0]
+    q, k, v: heads, numbers a head, 1, places; `shares` heads have a key and a value in common. `q` is a list, the looking
+    places in parts, and so is what comes back."""
+    heads = q[0].shape[0]
     k = mb.mul(x=mb.transpose(x=k, perm=[0, 3, 2, 1]), y=np.float16(scale))
     q, k, v = (
-        mb.split(x=q, num_splits=heads, axis=0),
+        [mb.split(x=part, num_splits=heads, axis=0) for part in q],
         mb.split(x=k, num_splits=heads // shares, axis=0),
         mb.split(x=v, num_splits=heads // shares, axis=0),
     )
     dot = lambda a, b: mb.einsum(values=(a, b), equation="nchw,nwhu->nchu")
 
-    def head(i):
+    def head(i, q):
         at = dot(k[i // shares], q[i])
         return dot(
             v[i // shares], mb.softmax(x=at if mask is None else mb.add(x=at, y=mask), axis=1)
         )
 
-    return mb.concat(values=[head(i) for i in range(heads)], axis=1)
+    return [mb.concat(values=[head(i, part) for i in range(heads)], axis=1) for part in q]
 
 
 V, T = "model.visual.", "model.language_model."
@@ -139,26 +144,39 @@ def eyes(n, first, last):
             x = mb.conv(
                 x=x, weight=w, bias=f16(weight(V + "patch_embed.proj.bias")), pad_type="valid"
             )
+        parts = PARTS.get(n, [n])
+        whole = lambda xs: xs[0] if len(xs) == 1 else mb.concat(values=xs, axis=3)
+        cut = lambda x: [x] if len(parts) == 1 else mb.split(x=x, split_sizes=parts, axis=3)
+        xs, turns = list(cut(x)), list(zip(cut(cos), cut(sin), strict=True))
+
+        def turned(t, turn):
+            a, b = mb.split(x=t, num_splits=2, axis=1)
+            other = mb.concat(values=[mb.mul(x=b, y=np.float16(-1)), a], axis=1)
+            return mb.add(x=mb.mul(x=t, y=turn[0]), y=mb.mul(x=other, y=turn[1]))
+
         for i in range(first, last):
             p = f"{V}blocks.{i}."
-            parts = mb.split(
-                x=layer(rms(x, p + "norm1"), p + "attn.qkv", fed, f"l{i}_qkv"), num_splits=3, axis=1
-            )
-            q, k, v = (mb.reshape(x=t, shape=[16, 64, 1, n]) for t in parts)
-
-            def turned(t):
-                a, b = mb.split(x=t, num_splits=2, axis=1)
-                other = mb.concat(values=[mb.mul(x=b, y=np.float16(-1)), a], axis=1)
-                return mb.add(x=mb.mul(x=t, y=cos), y=mb.mul(x=other, y=sin))
-
-            q, k = turned(rms(q, p + "attn.q_norm")), turned(rms(k, p + "attn.k_norm"))
-            x = mb.add(x=x, y=layer(looked(q, k, v, 1, 0.125), p + "attn.proj", fed, f"l{i}_proj"))
-            h = rms(x, p + "norm2")
-            h = mb.mul(
-                x=mb.silu(x=layer(h, p + "mlp.gate_proj", fed, f"l{i}_gate_proj")),
-                y=layer(h, p + "mlp.up_proj", fed, f"l{i}_up_proj"),
-            )
-            x = mb.add(x=x, y=layer(h, p + "mlp.down_proj", fed, f"l{i}_down_proj"))
+            qs, ks, vs = [], [], []
+            for x, turn in zip(xs, turns, strict=True):
+                three = mb.split(
+                    x=layer(rms(x, p + "norm1"), p + "attn.qkv", fed, f"l{i}_qkv"),
+                    num_splits=3,
+                    axis=1,
+                )
+                q, k, v = (mb.reshape(x=t, shape=[16, 64, 1, x.shape[3]]) for t in three)
+                qs.append(turned(rms(q, p + "attn.q_norm"), turn))
+                ks.append(turned(rms(k, p + "attn.k_norm"), turn))
+                vs.append(v)
+            seen = looked(qs, whole(ks), whole(vs), 1, 0.125)
+            for j, x in enumerate(xs):
+                x = mb.add(x=x, y=layer(seen[j], p + "attn.proj", fed, f"l{i}_proj"))
+                h = rms(x, p + "norm2")
+                h = mb.mul(
+                    x=mb.silu(x=layer(h, p + "mlp.gate_proj", fed, f"l{i}_gate_proj")),
+                    y=layer(h, p + "mlp.up_proj", fed, f"l{i}_up_proj"),
+                )
+                xs[j] = mb.add(x=x, y=layer(h, p + "mlp.down_proj", fed, f"l{i}_down_proj"))
+        x = whole(xs)
         if last == 24:
             x = rms(x, V + "post_layernorm")
             w = f16(weight(V + "downsample.weight").reshape(1536, 1024, 1, 4))
@@ -228,7 +246,8 @@ def text(n, first, last):
                 )
             )
             v = mb.reshape(x=layer(h, p + "self_attn.v_proj", fed, f"l{i}_v"), shape=[8, 128, 1, n])
-            o = layer(looked(q, k, v, 2, 128**-0.5, mask), p + "self_attn.o_proj", fed, f"l{i}_o")
+            [seen] = looked([q], k, v, 2, 128**-0.5, mask)
+            o = layer(seen, p + "self_attn.o_proj", fed, f"l{i}_o")
             x = mb.add(x=x, y=rms(o, p + "post_self_attn_layernorm"))
             gate, up = mb.split(
                 x=layer(
