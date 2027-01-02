@@ -77,7 +77,7 @@ import {
   type Reader,
 } from "./lib/reader-rules";
 import { fillTemplate, suggestFilename } from "./lib/xlsx";
-import { cleanWriteIn, darkened, readsWords, thingsIn, withoutHeading, WRITE_IN_ROWS, writeInItems } from "./lib/writeins";
+import { cleanWriteIn, darkened, hasOwnWord, readsWords, thingsIn, withoutHeading, WRITE_IN_ROWS, writeInItems } from "./lib/writeins";
 import type { ExtractedCard as ExportCard, TrainingBox } from "./lib/xlsx";
 
 // ---------------------------------------------------------------------------
@@ -748,6 +748,13 @@ function handPictures(params: { kind: keyof typeof PICTURES; boxes: [number, num
 /** The last row on the back of the card: below it there is only paper. */
 const LAST_ROW = Math.max(...WRITE_IN_ROWS);
 
+/** The last row on the front. Things with no row of their own are written under it, and the footer is printed there. */
+const LAST_FRONT_ROW = 51;
+
+/** An ordinary row that is filled in as 0 with something written beside its box: words, perhaps (`hasOwnWord`). */
+const mayHoldWords = (b: ReadBox) =>
+  !!b.faint && b.row !== LAST_FRONT_ROW && !WRITE_IN_ROWS.has(b.row) && answer(b) === 0 && pictures.writtenBeside(findCell(Number(b.card), b.row)!.rowCut!);
+
 /** What one reader said, as [card, row, text, how sure]. */
 function handReads(params: { reader: Reader | "tallycount" | "copy" | "copyrow"; reads: [number, number, string, number][] }) {
   for (const [card, row, text, sure] of params.reads) {
@@ -780,7 +787,7 @@ function handAgain() {
  */
 function handUnsettled() {
   const all = [...state.handBoxes.values()], at = (b: ReadBox) => [Number(b.card), b.row];
-  const need = all.map((b) => checksFor(b, WRITE_IN_ROWS.has(b.row)));
+  const need = all.map((b) => { const c = checksFor(b, WRITE_IN_ROWS.has(b.row)); return { ...c, rowCopy: c.rowCopy || mayHoldWords(b) }; });
   const check = Object.fromEntries((["tally", "copy", "rowCopy"] as const).map((k) => [k, all.filter((_, i) => need[i]![k]).map(at)]));
   return { boxes: all.filter((b) => !settled(b) && !b.faint).map(at), ...check };
 }
@@ -817,7 +824,7 @@ function handFinish(params: { detail?: boolean }) {
     });
   }
   for (const b of boxes) {
-    if (!WRITE_IN_ROWS.has(b.row)) continue;
+    if (!WRITE_IN_ROWS.has(b.row)) { b.beside = mayHoldWords(b) && hasOwnWord(b.rowCopy); continue; }
     const cut = cellOf(b).rowCut!;
     b.beside = pictures.writtenBeside(cut);
     b.below = b.row === LAST_ROW && pictures.writtenBelow(cut);
