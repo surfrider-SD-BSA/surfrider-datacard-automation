@@ -42,7 +42,7 @@ export interface ReadBox {
   /** How many things the words in a write-in row come to ("tape 2, a cup" is 3), and how many are named (2). */
   things?: number;
   named?: number;
-  /** An "Other" row with writing beside its box (`writtenBeside`), and the last row with writing under it (`writtenBelow`). */
+  /** An "Other" row with writing beside its box (`writtenBeside`) or an ordinary one with a word there (`hasOwnWord`), and the last row with writing under it (`writtenBelow`). */
   beside?: boolean;
   below?: boolean;
   /** The number in the box is the one of the row next door, over the printed line, and was read in both (`numberNextDoor`). */
@@ -179,7 +179,8 @@ export const EMPTY_SURE = 0.98;
  * - Light pencil or tallies only (`faint`) and both say the same: not copied.
  * - The whole row is copied to find the sum beside a number ("50+" read as 50),
  *   so not where both say the same number under 10, nor for light pencil. A
- *   write-in row always is, for its words.
+ *   write-in row always is, for its words, and engine.ts adds the empty rows
+ *   that may have words in them (`mayHoldWords`).
  *
  * Where three agree (`agreed`) the copies stay: one of them found a 115 read as 50.
  */

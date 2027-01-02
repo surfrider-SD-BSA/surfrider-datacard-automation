@@ -11,6 +11,11 @@ function box(value: number, sure: number, other: Partial<Record<Reader, Reading>
 const why = (b: ReadBox) => readCleanup([b])[0]!.why;
 
 describe("from the readers to a number", () => {
+  it("shows an empty ordinary row with words written in it, and not one that has its number", () => {
+    const light = (v: number, beside: boolean) => box(v, 0.999, {}, { faint: true, beside, copy: null, rowCopy: "Fragments entire cork" });
+    expect([light(0, true), light(0, false), light(2, true)].map(why)).toEqual(["word", null, null]);
+  });
+
   it("takes the digits of what was read, four at the most", () => { expect(["12", " 7 ", "", "0.5", "12345", "a", "x²"].map(readNumber)).toEqual([12, 7, 0, 5, 1234, 0, 0]); });
 
   it("asks nobody else when the first two are very sure of the same number", () => {

@@ -201,3 +201,28 @@ export function writeInItems(text: string, boxValue: number | null): WriteInItem
   if (items.length === 1 && items[0]!.count === null && boxValue !== null && boxValue > 0) items[0]!.count = boxValue;
   return items;
 }
+
+const PRINTED_WORDS: string[] = [
+  ...new Set(
+    [...Object.values(CARD_LABELS).flatMap((l) => [l.label, l.note ?? ""]), ...TAXONOMY.map((item) => item.section), "common priority items total food beverage packaging personal care smoking fishing materials write-in"]
+      .join(" ").toLowerCase().match(/[a-z]{3,}/g)!,
+  ),
+];
+
+/** Words a copy is dressed up in, and strokes and squiggles copied as letters ("lll", "HH"). */
+const NOT_WORDS = /^(?:markdown|table|textcircled|frac|begin|end|array|hline|cdot|text|boxed|left|right|[ilthmwnuvosz]+)$/;
+
+/**
+ * Whether the copy of an ordinary row has a word in it that the card does not
+ * print there or anywhere: "entire cork" beside Fragments, "3 glass bottles"
+ * beside Plastic Bottles. Asked of a row that is filled in as 0 and has writing beside its
+ * box (`mayHoldWords` in engine.ts). Of 1,093 such rows on 23 cleanups it says
+ * yes to four, all of them really there, and one was a 1 that nobody was shown
+ * (1 January 2027). Not where the row has a number: the word then says what the
+ * thing was, and the number was right.
+ */
+export function hasOwnWord(copy: string): boolean {
+  return (copy.toLowerCase().match(/[a-z]{3,}/g) ?? []).some(
+    (w) => !NOT_WORDS.test(w) && !PRINTED_WORDS.some((p) => p.startsWith(w) || p.endsWith(w) || distance(w, p) <= (w.length > 4 ? Math.floor(Math.max(w.length, p.length) / 4) : 1)),
+  );
+}
