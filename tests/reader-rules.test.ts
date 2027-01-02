@@ -263,6 +263,11 @@ describe("what a person looks at", () => {
     expect(why(box(0, 0.999, {}, { cutOff: true, faint: true }))).toBe(null);
   });
 
+  it("never lets the limit cut an infinity sign, which is read as 0", () => {
+    const many = Array.from({ length: MOST_SHOWN + 10 }, () => box(7, 0.9, {}, { copy: "|||| ||" })), sign = box(0, 0.9999, { count: [0, 0.79] }, { copy: "∞" });
+    expect(readCleanup([...many, sign]).at(-1)).toMatchObject({ value: 0, why: "sum or note" });
+  });
+
   it("sees one number written over two rows", () => {
     const a = box(40, 0.97), b = { ...box(40, 0.97), row: a.row + 1 };
     expect(readCleanup([a, b]).map((x) => x.why)).toEqual(["tally or mark", "tally or mark"]);
