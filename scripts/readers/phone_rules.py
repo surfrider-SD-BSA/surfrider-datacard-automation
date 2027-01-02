@@ -183,6 +183,10 @@ def cleanup(boxes):
         if w:
             why[k] = w
             continue
+        if b.get("nextdoor") and o[k] > 0:
+            # the next row's number, written over the line (numberNextDoor in the app)
+            why[k] = "readers disagree"
+            continue
         if settled(b):
             continue
         if b.get("faint"):

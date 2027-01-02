@@ -243,6 +243,41 @@ export function writtenBelow({ row, right, top, high }: RowCut): boolean {
 }
 
 /**
+ * Whether what is in the number box is the number of the row next door (`side` 1:
+ * the one below, -1: above), written big or low over the printed line, and there
+ * are no tallies here (`counted`, if they were): a 17 across the line between
+ * balloons and foam was read in both. Each mark in the box belongs to the row that most of its height is in.
+ * Asked only where both rows were given the same number. Of 820 such boxes on 17
+ * cleanups it says yes to four, and none of the four has a number of its own; two
+ * of them nobody was shown (1 January 2027).
+ */
+export function numberNextDoor({ row, top, high, box, tallies }: RowCut, side: 1 | -1, counted?: number): boolean {
+  const { height } = row, all = box[1] - box[0], from = box[0] + Math.trunc(0.06 * all), W = box[1] - Math.trunc(0.06 * all) - from, foot = top + high;
+  if (W < 20) return false;
+  const a = cropGray(row, { x: from, y: 0, width: W, height }), dark = medianGray(a) - 35, ink = a.data.map((v) => (v < dark ? 1 : 0));
+  for (let x = 0; x < W; x++) { let n = 0; for (let y = 0; y < height; y++) n += ink[y * W + x]!; if (n > 0.8 * height) for (let y = 0; y < height; y++) ink[y * W + x] = 0; } // the box's side
+  const lines: number[] = [];
+  for (let y = 0; y < height; y++) if (ink.subarray(y * W, y * W + W).reduce((n, v) => n + v, 0) > 0.5 * W) { lines.push(y); ink.fill(0, y * W, y * W + W); }
+  for (const y of lines) if (y > 0 && y < height - 1) for (let x = 0; x < W; x++) ink[y * W + x] = ink[(y - 1) * W + x]! & ink[(y + 1) * W + x]!; // a stroke goes on across the line
+  let here = 0, there = 0;
+  for (let i = 0; i < ink.length; i++) {
+    if (!ink[i]) continue;
+    const mark = [i]; ink[i] = 0;
+    for (let k = 0; k < mark.length; k++) {
+      const x = mark[k]! % W, y = Math.floor(mark[k]! / W);
+      for (let v = Math.max(0, y - 2); v < Math.min(height, y + 3); v++) for (let u = Math.max(0, x - 1); u < Math.min(W, x + 2); u++) if (ink[v * W + u]) { ink[v * W + u] = 0; mark.push(v * W + u); }
+    }
+    if (mark.length < 12) continue;
+    const ys = mark.map((j) => Math.floor(j / W)), first = Math.min(...ys), last = Math.max(...ys), inside = ys.filter((y) => y >= top + 2 && y < foot - 2).length;
+    if ((side > 0 ? last - foot : top - first) > Math.min(last, foot) - Math.max(first, top)) there += inside; else here += inside;
+  }
+  if (there <= 10 || there <= 3 * here) return false;
+  if (counted === 0) return true;
+  const beside = cropGray(row, { x: tallies[0], y: top + 5, width: box[0] - 8 - tallies[0], height: high - 10 }), paper = medianGray(beside);
+  return beside.data.filter((v) => v < paper - 25).length < 100;
+}
+
+/**
  * How far the one stroke in a number box leans, in degrees from upright, or
  * null when the box holds anything else. For the cards where the volunteer drew
  * "/" in every empty row, which the readers take for 1 (`slashes` in

@@ -195,6 +195,10 @@ describe("what a person looks at", () => {
     expect(why(b([4, 0.9], [5, 0.9], [4, 0.999], { copy: "3+1" }))).toBe("sum or note"); // a sum is always shown
   });
 
+  it("shows a number that is the next row's own, however sure the readers are", () => {
+    expect([true, false].map((nextDoor) => why(box(17, 0.999, {}, { nextDoor })))).toEqual(["readers disagree", null]);
+  });
+
   it("sees one number written over two rows", () => {
     const a = box(40, 0.97), b = { ...box(40, 0.97), row: a.row + 1 };
     expect(readCleanup([a, b]).map((x) => x.why)).toEqual(["tally or mark", "tally or mark"]);

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { boxAndBigRow, boxAndRow, boxAndTallies, copyPicture, cutRow, pyRound, resizeBicubic, rowWithoutNumber, strokeThrough, writtenBelow, writtenBeside } from "../src/lib/reader-pictures";
+import { boxAndBigRow, boxAndRow, boxAndTallies, copyPicture, cutRow, numberNextDoor, pyRound, resizeBicubic, rowWithoutNumber, strokeThrough, writtenBelow, writtenBeside } from "../src/lib/reader-pictures";
 
 // A made-up page with a ring in the box, its printed lines, tally strokes and slanted scratches: no real card is needed here.
 // The expected values are the bytes Python and Pillow make of the same page with the code the readers were scored with.
@@ -36,6 +36,18 @@ describe("the readers' pictures", () => {
       return strokeThrough(cutRow({ width: W, height: H, data }, row, 0));
     };
     expect([drawn(600, 1000), drawn(745, 825), drawn(700, 800), drawn(0, 0)]).toEqual([true, false, false, false]);
+  });
+  it("tells the number of the row next door, over the printed line, from the box's own", () => {
+    const drawn = (from: number, to: number, side: 1 | -1, tallies = 0, counted?: number) => {
+      const data = new Uint8Array(W * H).fill(235);
+      for (let x = 700; x < 860; x++) for (const y of [753, 812]) data[y * W + x] = 120; // the box's printed lines
+      for (let y = from; y < to; y++) data.fill(150, y * W + 780, y * W + 784);
+      for (let t = 0; t < tallies; t++) for (let y = 765; y < 800; y++) data.fill(150, y * W + 400 + 15 * t, y * W + 403 + 15 * t);
+      return numberNextDoor(cutRow({ width: W, height: H, data }, row, 0), side, counted);
+    };
+    expect([drawn(795, 850, 1), drawn(795, 850, -1), drawn(718, 768, -1)]).toEqual([true, false, true]);
+    expect([drawn(765, 800, 1), drawn(765, 825, 1), drawn(0, 0, 1)]).toEqual([false, false, false]); // its own, its own a little low, nothing
+    expect([drawn(795, 850, 1, 4), drawn(795, 850, 1, 4, 4), drawn(795, 850, 1, 4, 0)]).toEqual([false, false, true]); // its own tallies, or a scribble
   });
   it("sees writing beside the last row's box and under it, and neither a speck nor a smudge", () => {
     const drawn = (x0: number, x1: number, y0: number, y1: number, grey = 200) => {
