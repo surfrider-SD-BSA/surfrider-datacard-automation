@@ -288,7 +288,7 @@ function onlyStrokes(t: string, ours: number): boolean {
 /** Signs that a person must look, however sure the readers are. */
 function mustSee(b: ReadBox, ours: number): Why | null {
   // Of a box the first two readers settled only a plus sign counts: on 17 cleanups the copy's
-  // other signs found no mistake there, and the plus two sums nobody was shown (1 January 2027).
+  // other signs found no mistake there, and the plus a "10+" nobody was shown (1 January 2027).
   const copy = settled(b) ? null : b.copy;
   const [c, sure] = b.tally ?? [0, 0], s = String(ours), t = copy === null ? s : cleanCopy(copy);
   if (copy !== b.copy && !b.faint && isPlus(cleanCopy(b.copy!))) return "sum or note";
